@@ -35,7 +35,7 @@ set(CMAKE_C_EXTENSIONS ON)
 set(_tkp_headers
   include/TKP.h include/TKPAccessibility.h include/TKPAudio.h include/TKPBluetooth.h
   include/TKPDesktop.h include/TKPDisplay.h include/TKPInput.h include/TKPLoader.h
-  include/TKPLocation.h include/TKPNetwork.h include/TKPPermissions.h include/TKPSecrets.h
+  include/TKPLocation.h include/TKPMIDI.h include/TKPNetwork.h include/TKPPermissions.h include/TKPSecrets.h
   include/TKPStorage.h include/TKPWiFi.h include/TKPWindowing.h)
 
 add_library(TKPHeaders INTERFACE)
@@ -50,9 +50,9 @@ target_link_libraries(TKPLoader PUBLIC TKPHeaders ${CMAKE_DL_LIBS})
 set_target_properties(TKPLoader PROPERTIES POSITION_INDEPENDENT_CODE ON OUTPUT_NAME TKPLoader)
 
 find_package(Threads REQUIRED)
-add_library(TKPPOSIX SHARED Posix/tkp_posix.c)
+add_library(TKPPOSIX SHARED Posix/tkp_posix.c Posix/tkp_midi_alsa.c)
 add_library(TunkiPlatform::POSIX ALIAS TKPPOSIX)
-target_link_libraries(TKPPOSIX PUBLIC TKPHeaders PRIVATE Threads::Threads)
+target_link_libraries(TKPPOSIX PUBLIC TKPHeaders PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
 target_compile_options(TKPPOSIX PRIVATE -Wall -Wextra)
 set_target_properties(TKPPOSIX PROPERTIES
   OUTPUT_NAME TunkiPlatform
