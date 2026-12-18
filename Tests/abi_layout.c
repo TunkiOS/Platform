@@ -13,6 +13,7 @@
 #include "TKPPermissions.h"
 #include "TKPSecrets.h"
 #include "TKPStorage.h"
+#include "TKPMIDI.h"
 #include "TKPWiFi.h"
 #include "TKPWindowing.h"
 
@@ -37,6 +38,9 @@ BEGINS_WITH_SIZE(TKPStorageInterface);
 BEGINS_WITH_SIZE(TKPBluetoothHandler);
 BEGINS_WITH_SIZE(TKPBluetoothServerHandler);
 BEGINS_WITH_SIZE(TKPBluetoothInterface);
+BEGINS_WITH_SIZE(TKPMIDIEndpointInfo);
+BEGINS_WITH_SIZE(TKPMIDIHandler);
+BEGINS_WITH_SIZE(TKPMIDIInterface);
 BEGINS_WITH_SIZE(TKPWiFiNetwork);
 BEGINS_WITH_SIZE(TKPWiFiHandler);
 BEGINS_WITH_SIZE(TKPWiFiInterface);
@@ -69,6 +73,7 @@ VERSION_SECOND(TKPInterface);
 VERSION_SECOND(TKPDisplayInterface);
 VERSION_SECOND(TKPStorageInterface);
 VERSION_SECOND(TKPBluetoothInterface);
+VERSION_SECOND(TKPMIDIInterface);
 VERSION_SECOND(TKPWiFiInterface);
 VERSION_SECOND(TKPWindowingInterface);
 VERSION_SECOND(TKPDesktopInterface);
