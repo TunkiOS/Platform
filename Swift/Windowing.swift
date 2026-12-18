@@ -153,7 +153,8 @@ public struct PlatformWindowing {
 
     /// Puts data of a type on the clipboard, replacing what it held of that type.
     public func setClipboardData(_ data: ClipboardBytes, type: String, kind: ClipboardKind = .general) throws(PlatformError) {
-        try data.withUnsafeBytes { (bytes) throws(PlatformError) in try table.pointee.clipboardSetData(kind.raw, type, bytes.baseAddress, data.count).check() }
+        let status = data.withUnsafeBytes { table.pointee.clipboardSetData(kind.raw, type, $0.baseAddress, data.count) }
+        try status.check()
     }
 
     /// The types the clipboard holds.
