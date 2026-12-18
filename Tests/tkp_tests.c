@@ -6,6 +6,7 @@
 #include "TKPNetwork.h"
 #include "TKPPermissions.h"
 #include "TKPStorage.h"
+#include "TKPMIDI.h"
 #include "TKPWiFi.h"
 #include "TKPWindowing.h"
 
@@ -33,6 +34,42 @@ static void on_permission(void *context, TKPPermission permission, TKPPermission
     permission_reports++;
     last_permission = permission;
     last_permission_status = status;
+}
+
+
+/* What the MIDI handler saw, and the endpoints a listing found. */
+static int midi_received, midi_changes;
+static int32_t midi_last_endpoint;
+static uint8_t midi_last_data[512];
+static size_t midi_last_length;
+static void on_midi_received(void *context, int32_t endpoint, double timestamp, const uint8_t *data, size_t length) {
+    (void)context; (void)timestamp;
+    midi_received++;
+    midi_last_endpoint = endpoint;
+    midi_last_length = length < sizeof midi_last_data ? length : sizeof midi_last_data;
+    memcpy(midi_last_data, data, midi_last_length);
+}
+static void on_midi_changed(void *context) { (void)context; midi_changes++; }
+typedef struct midi_listing {
+    int32_t wanted;
+    int total;
+    bool found, virtual_endpoint;
+    TKPMIDIDirection direction;
+} midi_listing;
+static void on_midi_endpoint(void *context, const TKPMIDIEndpointInfo *info) {
+    midi_listing *listing = context;
+    listing->total++;
+    if (info->endpoint == 0 || !info->name) listing->total += 1000000;
+    if (info->endpoint == listing->wanted) {
+        listing->found = true;
+        listing->direction = info->direction;
+        listing->virtual_endpoint = info->virtualEndpoint;
+    }
+}
+static midi_listing midi_list(const TKPMIDIInterface *midi, int32_t wanted) {
+    midi_listing listing = { .wanted = wanted };
+    midi->enumerate(on_midi_endpoint, &listing);
+    return listing;
 }
 
 static int events, resized, redraws, wakes, fired;
@@ -162,6 +199,8 @@ int main(void) {
     CHECK(!bluetooth || bluetooth->version == kTKPBluetoothVersion);
     const TKPWiFiInterface *wifi = platform->extension(kTKPWiFiExtension, kTKPWiFiVersion);
     CHECK(!wifi || wifi->version == kTKPWiFiVersion);
+    const TKPMIDIInterface *midi = platform->extension(kTKPMIDIExtension, kTKPMIDIVersion);
+    CHECK(!midi || midi->version == kTKPMIDIVersion);
     if (display) {
         TKPDisplayLinkRef link = NULL;
         CHECK(display->linkCreate(0, on_frame, NULL, &link) == kTKPStatusSuccess && link);
@@ -407,6 +446,83 @@ int main(void) {
         platform->pumpEvents(0);
         TKPSurfaceKind kind = kTKPSurfaceSDL;
         CHECK(platform->nativeDisplay(&kind) == NULL && kind == kTKPSurfaceNone);
+    }
+
+    /* MIDI, when the platform has a backend: listing, virtual endpoints, and data between them. */
+    if (midi) {
+        TKPMIDIHandler midi_handler = { sizeof midi_handler, NULL, on_midi_received, on_midi_changed };
+        midi->setHandler(&midi_handler);
+        midi_listing before = midi_list(midi, 0);
+        CHECK(before.total < 1000000);
+        int32_t virtual_source = 0, virtual_destination = 0, none = 0;
+        CHECK(midi->virtualCreate("tkp test out", kTKPMIDISource, &virtual_source) == kTKPStatusSuccess && virtual_source != 0);
+        CHECK(midi->virtualCreate("tkp test in", kTKPMIDIDestination, &virtual_destination) == kTKPStatusSuccess && virtual_destination != 0);
+        CHECK(virtual_source != virtual_destination);
+        CHECK(midi->virtualCreate(NULL, kTKPMIDISource, &none) == kTKPStatusInvalid);
+        midi_listing source_listing = midi_list(midi, virtual_source);
+        CHECK(source_listing.found && source_listing.direction == kTKPMIDISource && source_listing.virtual_endpoint);
+        midi_listing destination_listing = midi_list(midi, virtual_destination);
+        CHECK(destination_listing.found && destination_listing.direction == kTKPMIDIDestination && destination_listing.virtual_endpoint);
+
+        /* A source this program made, connected to this program, delivers what is emitted from it. */
+        static const uint8_t note_on[] = { 0x90, 60, 100 };
+        static const uint8_t running[] = { 0x90, 60, 100, 62, 100 };
+        CHECK(midi->emit(virtual_source, 0, NULL, 0) == kTKPStatusInvalid);
+        CHECK(midi->emit(virtual_destination, 0, note_on, sizeof note_on) == kTKPStatusInvalid);
+        if (midi->connect(virtual_source) == kTKPStatusSuccess) {
+            midi_received = 0;
+            CHECK(midi->emit(virtual_source, 0, note_on, sizeof note_on) == kTKPStatusSuccess);
+            for (int turn = 0; turn < 20 && !midi_received; turn++) platform->pumpEvents(0.05);
+            CHECK(midi_received == 1 && midi_last_endpoint == virtual_source);
+            CHECK(midi_last_length == 3 && memcmp(midi_last_data, note_on, 3) == 0);
+
+            /* Running status is resolved into complete messages. */
+            midi_received = 0;
+            CHECK(midi->emit(virtual_source, 0, running, sizeof running) == kTKPStatusSuccess);
+            for (int turn = 0; turn < 20 && midi_received < 2; turn++) platform->pumpEvents(0.05);
+            CHECK(midi_received == 2 && midi_last_length == 3 && midi_last_data[0] == 0x90 && midi_last_data[1] == 62);
+
+            /* A system exclusive message arrives whole. */
+            uint8_t sysex[400];
+            sysex[0] = 0xF0;
+            for (int i = 1; i < 399; i++) sysex[i] = (uint8_t)(i & 0x7F);
+            sysex[399] = 0xF7;
+            midi_received = 0;
+            CHECK(midi->emit(virtual_source, 0, sysex, sizeof sysex) == kTKPStatusSuccess);
+            for (int turn = 0; turn < 20 && !midi_received; turn++) platform->pumpEvents(0.05);
+            CHECK(midi_received == 1 && midi_last_length == sizeof sysex && memcmp(midi_last_data, sysex, sizeof sysex) == 0);
+
+            /* A time in the near future is honored. */
+            midi_received = 0;
+            double sent = platform->monotonicTime();
+            CHECK(midi->emit(virtual_source, sent + 0.1, note_on, sizeof note_on) == kTKPStatusSuccess);
+            for (int turn = 0; turn < 20 && !midi_received; turn++) platform->pumpEvents(0.05);
+            CHECK(midi_received == 1 && platform->monotonicTime() - sent >= 0.08);
+
+            midi->disconnect(virtual_source);
+            midi_received = 0;
+            CHECK(midi->emit(virtual_source, 0, note_on, sizeof note_on) == kTKPStatusSuccess);
+            for (int turn = 0; turn < 3; turn++) platform->pumpEvents(0.02);
+            CHECK(midi_received == 0);
+        }
+
+        /* Sending to a destination this program made reaches the handler with its identifier. */
+        midi_received = 0;
+        CHECK(midi->send(virtual_destination, 0, note_on, sizeof note_on) == kTKPStatusSuccess);
+        for (int turn = 0; turn < 20 && !midi_received; turn++) platform->pumpEvents(0.05);
+        CHECK(midi_received == 1 && midi_last_endpoint == virtual_destination);
+        CHECK(midi_last_length == 3 && memcmp(midi_last_data, note_on, 3) == 0);
+        CHECK(midi->send(virtual_source, 0, note_on, sizeof note_on) == kTKPStatusInvalid);
+        CHECK(midi->send(0, 0, note_on, sizeof note_on) == kTKPStatusInvalid);
+        CHECK(midi->send(virtual_destination, 0, NULL, 0) == kTKPStatusInvalid);
+        CHECK(midi->connect(0) == kTKPStatusInvalid);
+
+        midi->virtualDestroy(virtual_source);
+        midi->virtualDestroy(virtual_destination);
+        CHECK(!midi_list(midi, virtual_source).found);
+        CHECK(!midi_list(midi, virtual_destination).found);
+        platform->pumpEvents(0.02);
+        midi->setHandler(NULL);
     }
 
     platform->shutdown();
