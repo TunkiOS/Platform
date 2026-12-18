@@ -86,14 +86,14 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install the WebAssembly SDK
         run: |
-          swift sdk install https://download.swift.org/swift-6.2-release/wasm-sdk/swift-6.2-RELEASE/swift-6.2-RELEASE_wasm.artifactbundle.tar.gz \
-            --checksum fe4e8648309fce86ea522e9e0d1dc48e82df6ba6e5743dbf0c53db8429fb5224
+          swift sdk install https://download.swift.org/swift-6.2.4-release/wasm-sdk/swift-6.2.4-RELEASE/swift-6.2.4-RELEASE_wasm.artifactbundle.tar.gz \
+            --checksum 32fdb8772d73bb174f77b5c59bc88a0d55003d75712832129394d3465158fb43
           swift sdk list
       - name: Full Swift
         run: |
-          swift build --swift-sdk swift-6.2-RELEASE_wasm --target CTKP
-          swift build --swift-sdk swift-6.2-RELEASE_wasm --target TunkiPlatform
+          swift build --swift-sdk swift-6.2.4-RELEASE_wasm --target CTKP
+          swift build --swift-sdk swift-6.2.4-RELEASE_wasm --target TunkiPlatform
       - name: Embedded Swift
         run: |
-          swift build --swift-sdk swift-6.2-RELEASE_wasm-embedded --target CTKP
-          swift build -c release --swift-sdk swift-6.2-RELEASE_wasm-embedded --target TunkiPlatform
+          swift build --swift-sdk swift-6.2.4-RELEASE_wasm-embedded --target CTKP
+          swift build -c release --swift-sdk swift-6.2.4-RELEASE_wasm-embedded --target TunkiPlatform
