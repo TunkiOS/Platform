@@ -1,0 +1,17 @@
+module CTKP {
+    header "TKP.h"
+    header "TKPAccessibility.h"
+    header "TKPAudio.h"
+    header "TKPBluetooth.h"
+    header "TKPDesktop.h"
+    header "TKPDisplay.h"
+    header "TKPInput.h"
+    header "TKPLocation.h"
+    header "TKPNetwork.h"
+    header "TKPPermissions.h"
+    header "TKPSecrets.h"
+    header "TKPStorage.h"
+    header "TKPWiFi.h"
+    header "TKPWindowing.h"
+    export *
+}
