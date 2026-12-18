@@ -1,5 +1,18 @@
 import CTKP
+#if !hasFeature(Embedded)
 import Foundation
+#endif
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#elseif canImport(Musl)
+import Musl
+#elseif canImport(Android)
+import Android
+#elseif canImport(WASILibc)
+import WASILibc
+#endif
 
 // Bluetooth Low Energy as a set of objects with delegates, the shape the
 // system frameworks and the portable contracts share: a central that finds
@@ -75,13 +88,23 @@ public struct BluetoothAdvertisement: Equatable {
         }
     }
 
+    private static func hex(_ byte: UInt8) -> String {
+        let digits: [Character] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "A", "B", "C", "D", "E", "F"]
+        return String(digits[Int(byte >> 4)]) + String(digits[Int(byte & 15)])
+    }
+
     private static func shortUUID(_ littleEndian: [UInt8]) -> String {
-        String(format: "%02X%02X", littleEndian[1], littleEndian[0])
+        hex(littleEndian[1]) + hex(littleEndian[0])
     }
 
     private static func longUUID(_ littleEndian: [UInt8]) -> String {
-        let bytes = Array(littleEndian.reversed()).map { String(format: "%02X", $0) }
-        return [bytes[0..<4], bytes[4..<6], bytes[6..<8], bytes[8..<10], bytes[10..<16]].map { $0.joined() }.joined(separator: "-")
+        let big = Array(littleEndian.reversed())
+        var text = ""
+        for (index, byte) in big.enumerated() {
+            if index == 4 || index == 6 || index == 8 || index == 10 { text += "-" }
+            text += hex(byte)
+        }
+        return text
     }
 }
 
@@ -92,7 +115,11 @@ public final class BluetoothCharacteristic {
     /// The last value read or notified, if any.
     public internal(set) var value: [UInt8]?
     public internal(set) var isNotifying = false
+#if hasFeature(Embedded)
+    public let service: BluetoothService
+#else
     public unowned let service: BluetoothService
+#endif
 
     fileprivate init(uuid: String, properties: GATTProperties, service: BluetoothService) {
         (self.uuid, self.properties, self.service) = (uuid, properties, service)
@@ -105,7 +132,11 @@ public final class BluetoothService {
     public let isPrimary: Bool
     /// The characteristics found so far; empty until `discoverCharacteristics`.
     public internal(set) var characteristics: [BluetoothCharacteristic] = []
+#if hasFeature(Embedded)
+    public let peripheral: BluetoothPeripheral
+#else
     public unowned let peripheral: BluetoothPeripheral
+#endif
 
     fileprivate init(uuid: String, isPrimary: Bool, peripheral: BluetoothPeripheral) {
         (self.uuid, self.isPrimary, self.peripheral) = (uuid, isPrimary, peripheral)
@@ -134,9 +165,17 @@ public final class BluetoothPeripheral {
     public let identifier: String
     public internal(set) var name: String?
     public internal(set) var services: [BluetoothService] = []
+#if hasFeature(Embedded)
+    public var delegate: BluetoothPeripheralDelegate?
+#else
     public weak var delegate: BluetoothPeripheralDelegate?
+#endif
     public internal(set) var isConnected = false
+#if hasFeature(Embedded)
+    fileprivate let central: BluetoothCentral
+#else
     fileprivate unowned let central: BluetoothCentral
+#endif
 
     fileprivate init(identifier: String, name: String?, central: BluetoothCentral) {
         (self.identifier, self.name, self.central) = (identifier, name, central)
@@ -206,7 +245,11 @@ public final class BluetoothCentral {
     private var pending: [UInt64: Pending] = [:]
     private var nextRequest: UInt64 = 1
     private var known: [String: BluetoothPeripheral] = [:]
+#if hasFeature(Embedded)
+    public var delegate: BluetoothCentralDelegate?
+#else
     public weak var delegate: BluetoothCentralDelegate?
+#endif
     private let platform: CPlatform
 
     /// Starts using the platform's radio; throws `.unsupported` if it has none.
