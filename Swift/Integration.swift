@@ -59,7 +59,7 @@ extension CPlatform {
     }
 
     /// Runs `body` in `pumpEvents` when the descriptor is ready for what `interests` names.
-    public func watch(descriptor: Int32, interests: WatchEvents, _ body: @escaping (WatchEvents) -> Void) throws -> DescriptorWatch {
+    public func watch(descriptor: Int32, interests: WatchEvents, _ body: @escaping (WatchEvents) -> Void) throws(PlatformError) -> DescriptorWatch {
         let watch = DescriptorWatch(platform: self, body: body)
         var handle: OpaquePointer?
         try table.pointee.watchDescriptor(descriptor, TKPWatchEvents(rawValue: interests.rawValue), { context, _, events in
@@ -70,7 +70,7 @@ extension CPlatform {
     }
 
     /// Runs `body` on the loop's thread in a later turn; callable from any thread.
-    public func post(_ body: @escaping () -> Void) throws {
+    public func post(_ body: @escaping () -> Void) throws(PlatformError) {
         let box = Unmanaged.passRetained(PostedCall(body))
         let status = table.pointee.postCallback({ context in
             Unmanaged<PostedCall>.fromOpaque(context!).takeRetainedValue().body()
@@ -80,7 +80,7 @@ extension CPlatform {
     }
 
     /// Queues an event as if the window system had sent it: for tests, input forwarded from another process, and providers made of several libraries. Pointer moves coalesce and focus loss cancels pointers, as for real input.
-    public func inject(_ event: TKPEvent, in window: PlatformWindow? = nil) throws {
+    public func inject(_ event: TKPEvent, in window: PlatformWindow? = nil) throws(PlatformError) {
         var event = event
         event.size = UInt32(MemoryLayout<TKPEvent>.size)
         if let window { event.window = window.handle }
