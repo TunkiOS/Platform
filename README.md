@@ -84,7 +84,9 @@ those two extensions.
   `.dylib`) as `TunkiPlatform::POSIX`, the loader as `TunkiPlatform::Loader`
   and the headers as `TunkiPlatform::Headers`; it installs them with a
   package config, so `find_package(TunkiPlatform)` works. Android and Linux
-  targets use their usual toolchain files. CTest runs the C tests. The Swift layer is built with SwiftPM only.
+  targets use their usual toolchain files. CTest runs the C tests. `-DTKP_BUILD_SWIFT=ON` also builds the Swift layer (Ninja
+  generator), using an installed `Bluetooth` package that
+  `find_package(Bluetooth CONFIG)` finds, or `-DTKP_FETCH_BLUETOOTH=ON` to fetch it.
 - **Scripts:** `Scripts/build-platform.sh` is the shortest way to one library
   for one target, and `Scripts/test-platform.sh` runs every test and the ABI
   check.
