@@ -1,0 +1,97 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tests and ABI check
+        run: Scripts/test-platform.sh
+      - name: SwiftPM
+        run: |
+          swift build
+          swift run tkp-swift-tests .build/debug/libTunkiPlatformPOSIX.dylib
+      - name: CMake
+        run: |
+          cmake -S . -B build -G Ninja -DTKP_BUILD_SWIFT=ON -DTKP_FETCH_BLUETOOTH=ON
+          cmake --build build
+          ctest --test-dir build --output-on-failure
+
+  linux-c:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        compiler: [gcc, clang]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build clang
+      - name: Build and test with CMake
+        env:
+          CC: ${{ matrix.compiler }}
+        run: |
+          cmake -S . -B build -G Ninja
+          cmake --build build
+          ctest --test-dir build --output-on-failure
+      - name: ABI check
+        if: matrix.compiler == 'clang'
+        run: Scripts/check-abi.sh
+      - name: Build the library with the script
+        env:
+          CC: ${{ matrix.compiler }}
+        run: Scripts/build-platform.sh .build/lib
+
+  linux-swift:
+    runs-on: ubuntu-24.04
+    container: swift:6.2
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: swift build
+      - name: Swift tests
+        run: swift run tkp-swift-tests .build/debug/libTunkiPlatformPOSIX.so
+
+  cross:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        target: [aarch64-linux-gnu, riscv64-linux-gnu, arm-linux-gnueabihf]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install cross compilers
+        run: |
+          sudo apt-get update
+          case ${{ matrix.target }} in
+          aarch64-linux-gnu) sudo apt-get install -y gcc-aarch64-linux-gnu ;;
+          riscv64-linux-gnu) sudo apt-get install -y gcc-riscv64-linux-gnu ;;
+          arm-linux-gnueabihf) sudo apt-get install -y gcc-arm-linux-gnueabihf ;;
+          esac
+      - name: Build the library for the target
+        run: |
+          mkdir -p out
+          ${{ matrix.target }}-gcc -std=gnu11 -O2 -fPIC -fvisibility=hidden -Wall -Wextra -Iinclude -shared Posix/tkp_posix.c -o out/libTunkiPlatform.so -lpthread
+          file out/libTunkiPlatform.so
+
+  wasm:
+    runs-on: ubuntu-24.04
+    container: swift:6.2
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the WebAssembly SDK
+        run: |
+          swift sdk install https://download.swift.org/swift-6.2-release/wasm-sdk/swift-6.2-RELEASE/swift-6.2-RELEASE_wasm.artifactbundle.tar.gz \
+            --checksum fe4e8648309fce86ea522e9e0d1dc48e82df6ba6e5743dbf0c53db8429fb5224
+          swift sdk list
+      - name: Full Swift
+        run: |
+          swift build --swift-sdk swift-6.2-RELEASE_wasm --target CTKP
+          swift build --swift-sdk swift-6.2-RELEASE_wasm --target TunkiPlatform
+      - name: Embedded Swift
+        run: |
+          swift build --swift-sdk swift-6.2-RELEASE_wasm-embedded --target CTKP
+          swift build -c release --swift-sdk swift-6.2-RELEASE_wasm-embedded --target TunkiPlatform
