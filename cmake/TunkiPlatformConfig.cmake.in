@@ -1,0 +1,21 @@
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+find_dependency(Threads)
+include("${CMAKE_CURRENT_LIST_DIR}/TunkiPlatformTargets.cmake")
+
+# The imported targets keep the names they have in the build tree.
+if(TARGET TunkiPlatform::TKPHeaders AND NOT TARGET TunkiPlatform::Headers)
+  add_library(TunkiPlatform::Headers INTERFACE IMPORTED)
+  target_link_libraries(TunkiPlatform::Headers INTERFACE TunkiPlatform::TKPHeaders)
+endif()
+if(TARGET TunkiPlatform::TKPLoader AND NOT TARGET TunkiPlatform::Loader)
+  add_library(TunkiPlatform::Loader INTERFACE IMPORTED)
+  target_link_libraries(TunkiPlatform::Loader INTERFACE TunkiPlatform::TKPLoader)
+endif()
+if(TARGET TunkiPlatform::TKPPOSIX AND NOT TARGET TunkiPlatform::POSIX)
+  add_library(TunkiPlatform::POSIX INTERFACE IMPORTED)
+  target_link_libraries(TunkiPlatform::POSIX INTERFACE TunkiPlatform::TKPPOSIX)
+endif()
+
+check_required_components(TunkiPlatform)
