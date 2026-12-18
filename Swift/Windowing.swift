@@ -1,5 +1,18 @@
 import CTKP
+#if !hasFeature(Embedded)
 import Foundation
+#endif
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#elseif canImport(Musl)
+import Musl
+#elseif canImport(Android)
+import Android
+#elseif canImport(WASILibc)
+import WASILibc
+#endif
 #if canImport(CoreGraphics)
 import CoreGraphics
 #endif
@@ -127,7 +140,7 @@ public struct PlatformWindowing {
     }
 
     /// The clipboard's data of a type such as "image/png", or nil when it holds none.
-    public func clipboardData(type: String, kind: ClipboardKind = .general) throws -> Data? {
+    public func clipboardData(type: String, kind: ClipboardKind = .general) throws -> ClipboardBytes? {
         var bytes: UnsafeMutableRawPointer?
         var length = 0
         let status = table.pointee.clipboardCopyData(kind.raw, type, &bytes, &length)
@@ -135,11 +148,11 @@ public struct PlatformWindowing {
         try status.check()
         guard let bytes else { return nil }
         defer { platform.table.pointee.free(bytes) }
-        return Data(bytes: bytes, count: length)
+        return ClipboardBytes(bytes: bytes, count: length)
     }
 
     /// Puts data of a type on the clipboard, replacing what it held of that type.
-    public func setClipboardData(_ data: Data, type: String, kind: ClipboardKind = .general) throws {
+    public func setClipboardData(_ data: ClipboardBytes, type: String, kind: ClipboardKind = .general) throws {
         try data.withUnsafeBytes { try table.pointee.clipboardSetData(kind.raw, type, $0.baseAddress, data.count).check() }
     }
 
@@ -169,3 +182,15 @@ extension CPlatform {
         PlatformWindowing(table: try requireTable(kTKPWindowingExtension, kTKPWindowingVersion, as: TKPWindowingInterface.self), platform: self)
     }
 }
+
+#if hasFeature(Embedded)
+/// Bytes from the clipboard. Embedded Swift has no `Data`, so the layer uses an array of bytes.
+public typealias ClipboardBytes = [UInt8]
+
+extension Array where Element == UInt8 {
+    fileprivate init(bytes: UnsafeMutableRawPointer, count: Int) { self = Array(UnsafeRawBufferPointer(start: bytes, count: count)) }
+}
+#else
+/// Bytes from the clipboard.
+public typealias ClipboardBytes = Data
+#endif
