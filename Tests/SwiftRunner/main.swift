@@ -120,6 +120,7 @@ do {
 }
 check(!platform.supports(.desktop) && !platform.supports(.secrets) && !platform.supports(.audio), "services without a backend are absent")
 check(platform.supports(.windowing), "the windowing extension is there")
+check(platform.supports(.log), "the log extension is there")
 
 // Input from outside, and permissions.
 do {
