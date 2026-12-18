@@ -80,7 +80,7 @@ jobs:
       - name: Build the library for the target
         run: |
           mkdir -p out
-          ${{ matrix.target }}-gcc -std=gnu11 -O2 -fPIC -fvisibility=hidden -Wall -Wextra -Iinclude -shared Posix/tkp_posix.c -o out/libTunkiPlatform.so -lpthread
+          ${{ matrix.target }}-gcc -std=gnu11 -O2 -fPIC -fvisibility=hidden -Wall -Wextra -Iinclude -shared Posix/tkp_posix.c Posix/tkp_midi_alsa.c -o out/libTunkiPlatform.so -lpthread -ldl
           file out/libTunkiPlatform.so
 
   wasm:
