@@ -62,7 +62,12 @@
  * instead, which has the same size and values; defining TKP_NO_FIXED_ENUMS
  * asks for that everywhere.
  */
-#if !defined(TKP_NO_FIXED_ENUMS) && !defined(__cplusplus) && defined(__clang__) && __has_feature(objc_fixed_enum)
+#if defined(__clang__) && defined(__has_extension)
+#if __has_extension(c_fixed_enum) || __has_feature(objc_fixed_enum)
+#define TKP_CLANG_FIXED_ENUMS 1
+#endif
+#endif
+#if !defined(TKP_NO_FIXED_ENUMS) && !defined(__cplusplus) && defined(TKP_CLANG_FIXED_ENUMS)
 #if __has_attribute(enum_extensibility)
 #define TKP_ENUM_OPEN __attribute__((enum_extensibility(open)))
 #else
