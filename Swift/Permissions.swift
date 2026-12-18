@@ -1,5 +1,7 @@
 import CTKP
+#if !hasFeature(Embedded)
 import Foundation
+#endif
 
 /// What a permission is for.
 public enum Permission: Hashable, CaseIterable {
