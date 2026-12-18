@@ -1,5 +1,14 @@
 import CTKP
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#elseif canImport(Musl)
+import Musl
+#elseif canImport(Android)
+import Android
+#endif
 #if canImport(CoreGraphics)
 import CoreGraphics
 #endif
@@ -14,8 +23,8 @@ public enum PlatformEvent: Equatable {
     /// A pointer; `identifier` names one from `down` to `up` or `cancel` (the mouse is always 0). Moves are coalesced, and focus loss cancels every pointer in contact.
     case pointer(window: PlatformWindow.ID, phase: PointerPhase, location: CGPoint, identifier: Int, kind: PointerKind, buttons: PointerButtons, pressure: Double, modifiers: KeyModifiers)
     /// Relative motion of a locked pointer, in pixels.
-    case pointerDelta(window: PlatformWindow.ID, delta: CGVector)
-    case scroll(window: PlatformWindow.ID, location: CGPoint, delta: CGVector, precise: Bool, modifiers: KeyModifiers)
+    case pointerDelta(window: PlatformWindow.ID, delta: PlatformVector)
+    case scroll(window: PlatformWindow.ID, location: CGPoint, delta: PlatformVector, precise: Bool, modifiers: KeyModifiers)
     /// A key; `code` is a USB HID usage ID from the keyboard page, naming the physical key; `characters` is the text it produces under the current layout, when it produces any.
     case key(window: PlatformWindow.ID, code: Int, isDown: Bool, isRepeat: Bool, characters: String?, modifiers: KeyModifiers)
     /// Text a person typed or composed.
@@ -120,6 +129,7 @@ public final class CPlatform: Platform {
         try table.pointee.initialize(&host).check()
     }
 
+#if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
     /// Loads a platform library by path and wraps the table it exports. Throws `.unavailable` if the library can't be loaded or exports no table, and `.unsupported` if it has none for this version.
     public convenience init(libraryPath: String, handler: @escaping (PlatformEvent) -> Void) throws {
         guard let library = dlopen(libraryPath, RTLD_NOW | RTLD_LOCAL),
@@ -129,6 +139,7 @@ public final class CPlatform: Platform {
         try self.init(table: table, handler: handler)
         self.library = library
     }
+#endif
 
     deinit { table.pointee.shutdown() }
 
@@ -197,10 +208,10 @@ extension PlatformEvent {
             let p = event.u.pointer
             self = .pointer(window: window, phase: PointerPhase(p.phase), location: p.location.cgPoint, identifier: Int(p.pointerId),
                             kind: PointerKind(p.kind), buttons: PointerButtons(rawValue: p.buttons.rawValue), pressure: p.pressure, modifiers: modifiers)
-        case .pointerDelta: self = .pointerDelta(window: window, delta: CGVector(dx: event.u.pointerDelta.dx, dy: event.u.pointerDelta.dy))
+        case .pointerDelta: self = .pointerDelta(window: window, delta: PlatformVector(dx: event.u.pointerDelta.dx, dy: event.u.pointerDelta.dy))
         case .scroll:
             let s = event.u.scroll
-            self = .scroll(window: window, location: s.location.cgPoint, delta: CGVector(dx: s.dx, dy: s.dy), precise: s.precise, modifiers: modifiers)
+            self = .scroll(window: window, location: s.location.cgPoint, delta: PlatformVector(dx: s.dx, dy: s.dy), precise: s.precise, modifiers: modifiers)
         case .key:
             let k = event.u.key
             self = .key(window: window, code: Int(k.keyCode), isDown: k.down, isRepeat: k.repeat, characters: k.characters.map { String(cString: $0) }, modifiers: modifiers)
