@@ -62,10 +62,9 @@
  * instead, which has the same size and values; defining TKP_NO_FIXED_ENUMS
  * asks for that everywhere.
  */
-#if defined(__clang__) && defined(__has_extension)
-#if __has_extension(c_fixed_enum) || __has_feature(objc_fixed_enum)
+#if defined(__clang__)
+/* Clang accepts a fixed underlying type on a C enumeration as an extension, with or without Objective-C. */
 #define TKP_CLANG_FIXED_ENUMS 1
-#endif
 #endif
 #if !defined(TKP_NO_FIXED_ENUMS) && !defined(__cplusplus) && defined(TKP_CLANG_FIXED_ENUMS)
 #if __has_attribute(enum_extensibility)
@@ -79,7 +78,7 @@
 #define TKP_ENUM_FLAGS
 #endif
 /* Fixed enumerations in C are a clang extension that strict modes warn about; the pragmas end before the enumerators. */
-#define TKP_ENUM_BEGIN _Pragma("clang diagnostic push") _Pragma("clang diagnostic ignored \"-Wpedantic\"") _Pragma("clang diagnostic ignored \"-Wc23-extensions\"") _Pragma("clang diagnostic ignored \"-Welaborated-enum-base\"")
+#define TKP_ENUM_BEGIN _Pragma("clang diagnostic push") _Pragma("clang diagnostic ignored \"-Wunknown-warning-option\"") _Pragma("clang diagnostic ignored \"-Wfixed-enum-extension\"") _Pragma("clang diagnostic ignored \"-Wpedantic\"") _Pragma("clang diagnostic ignored \"-Wc23-extensions\"") _Pragma("clang diagnostic ignored \"-Welaborated-enum-base\"")
 #define TKP_ENUM_END _Pragma("clang diagnostic pop")
 #define TKP_ENUM(_type, _name) TKP_ENUM_BEGIN enum _name : _type _name; enum TKP_ENUM_OPEN _name : _type TKP_ENUM_END
 #define TKP_OPTIONS(_type, _name) TKP_ENUM_BEGIN enum _name : _type _name; enum TKP_ENUM_OPEN TKP_ENUM_FLAGS _name : _type TKP_ENUM_END

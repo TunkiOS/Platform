@@ -184,22 +184,22 @@ public final class BluetoothPeripheral {
     }
 
     /// Finds the services; `delegate` hears when it is done.
-    public func discoverServices() throws {
+    public func discoverServices() throws(PlatformError) {
         try central.submit(.services(self)) { central.table.pointee.discoverServices($0, identifier) }
     }
 
     /// Finds a service's characteristics.
-    public func discoverCharacteristics(for service: BluetoothService) throws {
+    public func discoverCharacteristics(for service: BluetoothService) throws(PlatformError) {
         try central.submit(.characteristics(self, service)) { central.table.pointee.discoverCharacteristics($0, identifier, service.uuid.rawValue) }
     }
 
     /// Reads a characteristic; the value arrives at the delegate.
-    public func readValue(for characteristic: BluetoothCharacteristic) throws {
+    public func readValue(for characteristic: BluetoothCharacteristic) throws(PlatformError) {
         try central.submit(.read(self, characteristic)) { central.table.pointee.read($0, identifier, characteristic.uuid.rawValue) }
     }
 
     /// Writes a value. With a response the delegate hears how it went; without, nothing comes back.
-    public func writeValue(_ value: [UInt8], for characteristic: BluetoothCharacteristic, withResponse: Bool) throws {
+    public func writeValue(_ value: [UInt8], for characteristic: BluetoothCharacteristic, withResponse: Bool) throws(PlatformError) {
         if withResponse {
             try central.submit(.write(self, characteristic)) { central.table.pointee.write($0, identifier, characteristic.uuid.rawValue, value, value.count, true) }
         } else {
@@ -208,7 +208,7 @@ public final class BluetoothPeripheral {
     }
 
     /// Starts or stops notifications of a characteristic's value.
-    public func setNotifyValue(_ enabled: Bool, for characteristic: BluetoothCharacteristic) throws {
+    public func setNotifyValue(_ enabled: Bool, for characteristic: BluetoothCharacteristic) throws(PlatformError) {
         try central.table.pointee.setNotifications(identifier, characteristic.uuid.rawValue, enabled).check()
         characteristic.isNotifying = enabled
     }
@@ -255,7 +255,7 @@ public final class BluetoothCentral {
     private let platform: CPlatform
 
     /// Starts using the platform's radio; throws `.unsupported` if it has none.
-    public init(platform: CPlatform, delegate: BluetoothCentralDelegate? = nil) throws {
+    public init(platform: CPlatform, delegate: BluetoothCentralDelegate? = nil) throws(PlatformError) {
         table = try platform.requireTable(kTKPBluetoothExtension, kTKPBluetoothVersion, as: TKPBluetoothInterface.self)
         self.platform = platform
         self.delegate = delegate
@@ -339,7 +339,7 @@ public final class BluetoothCentral {
     public var state: BluetoothState { BluetoothState(table.pointee.state()) }
 
     /// Scans for devices advertising one of `services` (UUID text), or any when empty.
-    public func scan(services: [BluetoothUUID] = [], allowDuplicates: Bool = false) throws {
+    public func scan(services: [BluetoothUUID] = [], allowDuplicates: Bool = false) throws(PlatformError) {
         var pointers = services.map { UnsafePointer<CChar>(strdup($0.rawValue)) }
         defer { pointers.forEach { free(UnsafeMutablePointer(mutating: $0)) } }
         try table.pointee.startScan(&pointers, pointers.count, allowDuplicates).check()
@@ -348,14 +348,14 @@ public final class BluetoothCentral {
     public func stopScan() { table.pointee.stopScan() }
 
     /// Connects; the delegate hears whether it worked.
-    public func connect(_ peripheral: BluetoothPeripheral) throws {
+    public func connect(_ peripheral: BluetoothPeripheral) throws(PlatformError) {
         try submit(.connect(peripheral)) { table.pointee.connect($0, peripheral.identifier) }
     }
 
     public func cancelConnection(_ peripheral: BluetoothPeripheral) { table.pointee.disconnect(peripheral.identifier) }
 
     /// Numbers a request and remembers what it is for, then makes the call; a call that fails leaves nothing remembered.
-    fileprivate func submit(_ request: Pending, _ call: (UInt64) -> TKPStatus) throws {
+    fileprivate func submit(_ request: Pending, _ call: (UInt64) -> TKPStatus) throws(PlatformError) {
         let number = nextRequest
         nextRequest += 1
         pending[number] = request

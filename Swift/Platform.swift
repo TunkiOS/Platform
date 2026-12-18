@@ -111,11 +111,11 @@ public protocol Platform: AnyObject {
     /// Ends a wait in `pumpEvents`; callable from any thread.
     func wake()
     /// Runs `body` after `interval` seconds, and every `interval` after that if `repeats`; the timer stops when the returned object is released.
-    func schedule(after interval: Double, repeats: Bool, _ body: @escaping () -> Void) throws -> AnyObject
+    func schedule(after interval: Double, repeats: Bool, _ body: @escaping () -> Void) throws(PlatformError) -> AnyObject
     /// The clipboard's text, or nil when it holds none.
-    func clipboardText() throws -> String?
+    func clipboardText() throws(PlatformError) -> String?
     /// Puts text on the clipboard.
-    func setClipboardText(_ text: String) throws
+    func setClipboardText(_ text: String) throws(PlatformError)
 }
 
 /// A platform behind a `TKPInterface` table.
@@ -125,7 +125,7 @@ public final class CPlatform: Platform {
     private var library: UnsafeMutableRawPointer?
 
     /// Wraps the table a platform library returned, and starts it. `handler` receives every event, inside `pumpEvents`.
-    public init(table: UnsafePointer<TKPInterface>, handler: @escaping (PlatformEvent) -> Void) throws {
+    public init(table: UnsafePointer<TKPInterface>, handler: @escaping (PlatformEvent) -> Void) throws(PlatformError) {
         self.table = table
         self.handler = handler
         var host = TKPHost(size: UInt32(MemoryLayout<TKPHost>.size), context: nil, deliverEvent: nil)
@@ -139,7 +139,7 @@ public final class CPlatform: Platform {
 
 #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
     /// Loads a platform library by path and wraps the table it exports. Throws `.unavailable` if the library can't be loaded or exports no table, and `.unsupported` if it has none for this version.
-    public convenience init(libraryPath: String, handler: @escaping (PlatformEvent) -> Void) throws {
+    public convenience init(libraryPath: String, handler: @escaping (PlatformEvent) -> Void) throws(PlatformError) {
         guard let library = dlopen(libraryPath, RTLD_NOW | RTLD_LOCAL),
               let symbol = dlsym(library, "TKPGetInterface") else { throw PlatformError(.unavailable) }
         let get = unsafeBitCast(symbol, to: TKPGetInterfaceFunction.self)
@@ -158,7 +158,7 @@ public final class CPlatform: Platform {
     public func wake() { table.pointee.wake() }
 
     /// Makes a window with the title and frame; throws if the platform cannot.
-    public func makeWindow(title: String, frame: CGRect) throws -> PlatformWindow {
+    public func makeWindow(title: String, frame: CGRect) throws(PlatformError) -> PlatformWindow {
         var window: OpaquePointer?
         let status = title.withCString { title -> TKPStatus in
             var config = TKPWindowConfig(
@@ -179,7 +179,7 @@ public final class CPlatform: Platform {
         deinit { if let handle { platform.table.pointee.timerCancel(handle) } }
     }
 
-    public func schedule(after interval: Double, repeats: Bool, _ body: @escaping () -> Void) throws -> AnyObject {
+    public func schedule(after interval: Double, repeats: Bool, _ body: @escaping () -> Void) throws(PlatformError) -> AnyObject {
         let timer = Timer(platform: self, body: body)
         let context = Unmanaged.passUnretained(timer).toOpaque()
         var handle: OpaquePointer?
@@ -191,13 +191,13 @@ public final class CPlatform: Platform {
         return timer
     }
 
-    public func clipboardText() throws -> String? {
+    public func clipboardText() throws(PlatformError) -> String? {
         guard let text = table.pointee.clipboardCopyText() else { return nil }
         defer { table.pointee.free(text) }
         return String(cString: text)
     }
 
-    public func setClipboardText(_ text: String) throws {
+    public func setClipboardText(_ text: String) throws(PlatformError) {
         try table.pointee.clipboardSetText(text).check()
     }
 }

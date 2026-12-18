@@ -82,7 +82,7 @@ public struct PlatformWindowing {
     }
 
     /// Shows the window in a state.
-    public func setState(_ state: WindowState, of window: PlatformWindow) throws {
+    public func setState(_ state: WindowState, of window: PlatformWindow) throws(PlatformError) {
         let (raw, display): (TKPWindowState, Int32)
         switch state {
         case .normal: (raw, display) = (.normal, -1)
@@ -106,13 +106,13 @@ public struct PlatformWindowing {
     public func setApplicationID(_ identifier: String) { table.pointee.setApplicationId(identifier) }
 
     /// Gives the window an icon from premultiplied BGRA pixels.
-    public func setIcon(bgra pixels: [UInt8], width: Int, height: Int, of window: PlatformWindow) throws {
+    public func setIcon(bgra pixels: [UInt8], width: Int, height: Int, of window: PlatformWindow) throws(PlatformError) {
         guard pixels.count >= width * height * 4 else { throw PlatformError(.invalid) }
         try table.pointee.setIcon(window.handle, pixels, UInt32(width), UInt32(height)).check()
     }
 
     /// Makes `window` a child of `parent`; a popup is placed at `anchor`, in the parent's coordinates.
-    public func setParent(_ parent: PlatformWindow?, role: WindowRole, anchor: CGRect = .zero, of window: PlatformWindow) throws {
+    public func setParent(_ parent: PlatformWindow?, role: WindowRole, anchor: CGRect = .zero, of window: PlatformWindow) throws(PlatformError) {
         let raw: TKPWindowRole
         switch role {
         case .normal: raw = .normal
@@ -129,18 +129,18 @@ public struct PlatformWindowing {
     public func setCursor(_ shape: CursorShape, of window: PlatformWindow) { table.pointee.setCursor(window.handle, shape.raw) }
 
     /// A custom cursor from premultiplied BGRA pixels, with the point of its tip.
-    public func setCursorImage(bgra pixels: [UInt8], width: Int, height: Int, hotSpot: CGPoint, of window: PlatformWindow) throws {
+    public func setCursorImage(bgra pixels: [UInt8], width: Int, height: Int, hotSpot: CGPoint, of window: PlatformWindow) throws(PlatformError) {
         guard pixels.count >= width * height * 4 else { throw PlatformError(.invalid) }
         try table.pointee.setCursorImage(window.handle, pixels, UInt32(width), UInt32(height), TKPPoint(hotSpot)).check()
     }
 
     /// Keeps the pointer in the window and reports only relative motion.
-    public func setPointerLocked(_ locked: Bool, of window: PlatformWindow) throws {
+    public func setPointerLocked(_ locked: Bool, of window: PlatformWindow) throws(PlatformError) {
         try table.pointee.setPointerLocked(window.handle, locked).check()
     }
 
     /// The clipboard's data of a type such as "image/png", or nil when it holds none.
-    public func clipboardData(type: String, kind: ClipboardKind = .general) throws -> ClipboardBytes? {
+    public func clipboardData(type: String, kind: ClipboardKind = .general) throws(PlatformError) -> ClipboardBytes? {
         var bytes: UnsafeMutableRawPointer?
         var length = 0
         let status = table.pointee.clipboardCopyData(kind.raw, type, &bytes, &length)
@@ -152,14 +152,14 @@ public struct PlatformWindowing {
     }
 
     /// Puts data of a type on the clipboard, replacing what it held of that type.
-    public func setClipboardData(_ data: ClipboardBytes, type: String, kind: ClipboardKind = .general) throws {
-        try data.withUnsafeBytes { try table.pointee.clipboardSetData(kind.raw, type, $0.baseAddress, data.count).check() }
+    public func setClipboardData(_ data: ClipboardBytes, type: String, kind: ClipboardKind = .general) throws(PlatformError) {
+        try data.withUnsafeBytes { (bytes) throws(PlatformError) in try table.pointee.clipboardSetData(kind.raw, type, bytes.baseAddress, data.count).check() }
     }
 
     /// The types the clipboard holds.
-    public func clipboardTypes(kind: ClipboardKind = .general) throws -> [String] {
+    public func clipboardTypes(kind: ClipboardKind = .general) throws(PlatformError) -> [String] {
         var types: [String] = []
-        try withUnsafeMutablePointer(to: &types) { pointer in
+        try withUnsafeMutablePointer(to: &types) { (pointer) throws(PlatformError) in
             try table.pointee.clipboardEnumerateTypes(kind.raw, { context, type in
                 context!.assumingMemoryBound(to: [String].self).pointee.append(String(cString: type!))
                 return true
@@ -178,7 +178,7 @@ public struct PlatformWindowing {
 
 extension CPlatform {
     /// The platform's window management; throws `.unsupported` if it has none.
-    public func windowing() throws -> PlatformWindowing {
+    public func windowing() throws(PlatformError) -> PlatformWindowing {
         PlatformWindowing(table: try requireTable(kTKPWindowingExtension, kTKPWindowingVersion, as: TKPWindowingInterface.self), platform: self)
     }
 }

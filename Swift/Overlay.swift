@@ -30,7 +30,7 @@ public struct PlatformError: Error, Equatable, CustomStringConvertible {
 
 extension TKPStatus {
     /// Returns normally for success, and throws a `PlatformError` otherwise.
-    internal func check() throws {
+    internal func check() throws(PlatformError) {
         if self != .success { throw PlatformError(self) }
     }
 }
