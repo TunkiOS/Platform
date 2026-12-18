@@ -1,5 +1,7 @@
 import CTKP
+#if !hasFeature(Embedded)
 import Foundation
+#endif
 
 /// A radio the platform may have. Each is optional: a platform without one answers nil.
 public enum PlatformCapability: String {
