@@ -7,6 +7,7 @@ module CTKP {
     header "TKPDisplay.h"
     header "TKPInput.h"
     header "TKPLocation.h"
+    header "TKPMIDI.h"
     header "TKPNetwork.h"
     header "TKPPermissions.h"
     header "TKPSecrets.h"

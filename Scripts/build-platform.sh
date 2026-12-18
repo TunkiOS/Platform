@@ -29,6 +29,6 @@ else
     flags+=(-Wl,-soname,libTunkiPlatform.so)
 fi
 case $suffix in
-dylib) "$cc" "${flags[@]}" -dynamiclib Posix/tkp_posix.c -o "$out/libTunkiPlatform.dylib"; echo "$out/libTunkiPlatform.dylib" ;;
-*) "$cc" "${flags[@]}" -shared Posix/tkp_posix.c -o "$out/libTunkiPlatform.so" -lpthread; echo "$out/libTunkiPlatform.so" ;;
+dylib) "$cc" "${flags[@]}" -dynamiclib Posix/tkp_posix.c Posix/tkp_midi_alsa.c -o "$out/libTunkiPlatform.dylib"; echo "$out/libTunkiPlatform.dylib" ;;
+*) "$cc" "${flags[@]}" -shared Posix/tkp_posix.c Posix/tkp_midi_alsa.c -o "$out/libTunkiPlatform.so" -lpthread -ldl; echo "$out/libTunkiPlatform.so" ;;
 esac

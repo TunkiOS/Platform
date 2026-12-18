@@ -8,6 +8,7 @@
  */
 #include "TKP.h"
 #include "TKPDisplay.h"
+#include "TKPMIDI.h"
 #include "TKPPermissions.h"
 #include "TKPStorage.h"
 #include "TKPWindowing.h"
@@ -976,12 +977,17 @@ static const TKPPermissionsInterface permissions_interface = {
     .request = permissions_request,
 };
 
-/* No radio or Wi-Fi backend here: those extensions are absent. */
+/* In tkp_midi_alsa.c: the MIDI table on the ALSA sequencer, or null without it. */
+const TKPMIDIInterface *tkp_posix_midi(const TKPInterface *platform);
+static const TKPInterface posix_interface;
+
+/* Display, storage, permissions and windowing are built in; MIDI is present when ALSA is. There is no radio or Wi-Fi backend, so those extensions are absent. */
 static const void *posix_extension(const char *name, uint32_t version) {
     if (name && strcmp(name, kTKPDisplayExtension) == 0 && version <= kTKPDisplayVersion && version > 0) return &display_interface;
     if (name && strcmp(name, kTKPStorageExtension) == 0 && version <= kTKPStorageVersion && version > 0) return &storage_interface;
     if (name && strcmp(name, kTKPPermissionsExtension) == 0 && version <= kTKPPermissionsVersion && version > 0) return &permissions_interface;
     if (name && strcmp(name, kTKPWindowingExtension) == 0 && version <= kTKPWindowingVersion && version > 0) return &windowing_interface;
+    if (name && strcmp(name, kTKPMIDIExtension) == 0 && version <= kTKPMIDIVersion && version > 0) return tkp_posix_midi(&posix_interface);
     return NULL;
 }
 

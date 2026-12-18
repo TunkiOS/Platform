@@ -17,6 +17,7 @@ public enum PlatformCapability: String {
     case accessibility
     case input
     case audio
+    case midi
     case permissions
 }
 
@@ -66,6 +67,7 @@ extension CPlatform {
         case .accessibility: (name, version) = (kTKPAccessibilityExtension, UInt32(kTKPAccessibilityVersion))
         case .input: (name, version) = (kTKPInputExtension, UInt32(kTKPInputVersion))
         case .audio: (name, version) = (kTKPAudioExtension, UInt32(kTKPAudioVersion))
+        case .midi: (name, version) = (kTKPMIDIExtension, UInt32(kTKPMIDIVersion))
         case .permissions: (name, version) = (kTKPPermissionsExtension, UInt32(kTKPPermissionsVersion))
         }
         return extensionTable(name, version) != nil
