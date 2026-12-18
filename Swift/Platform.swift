@@ -1,5 +1,7 @@
 import CTKP
+#if !hasFeature(Embedded)
 import Foundation
+#endif
 #if canImport(Darwin)
 import Darwin
 #elseif canImport(Glibc)
@@ -8,6 +10,8 @@ import Glibc
 import Musl
 #elseif canImport(Android)
 import Android
+#elseif canImport(WASILibc)
+import WASILibc
 #endif
 #if canImport(CoreGraphics)
 import CoreGraphics
@@ -63,7 +67,11 @@ public final class PlatformWindow {
 
     /// The platform's handle for the window.
     internal let handle: OpaquePointer
+#if hasFeature(Embedded)
+    internal let platform: CPlatform
+#else
     internal unowned let platform: CPlatform
+#endif
 
     /// The window's identity in events.
     public var id: ID { ID(raw: UnsafeRawPointer(handle)) }
