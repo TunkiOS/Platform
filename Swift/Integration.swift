@@ -1,5 +1,7 @@
 import CTKP
+#if !hasFeature(Embedded)
 import Foundation
+#endif
 
 /// What a watch on a file descriptor asks about, and what is ready.
 public struct WatchEvents: OptionSet, Hashable {
@@ -69,10 +71,9 @@ extension CPlatform {
 
     /// Runs `body` on the loop's thread in a later turn; callable from any thread.
     public func post(_ body: @escaping () -> Void) throws {
-        let box = Unmanaged.passRetained(body as AnyObject)
+        let box = Unmanaged.passRetained(PostedCall(body))
         let status = table.pointee.postCallback({ context in
-            let object = Unmanaged<AnyObject>.fromOpaque(context!).takeRetainedValue()
-            (object as! () -> Void)()
+            Unmanaged<PostedCall>.fromOpaque(context!).takeRetainedValue().body()
         }, box.toOpaque())
         if status != .success { box.release() }
         try status.check()
@@ -110,4 +111,10 @@ extension PlatformWindow {
     }
 
     public func endTextInput() { platform.table.pointee.textInputEnd(handle) }
+}
+
+/// A closure waiting for a later turn of the loop.
+private final class PostedCall {
+    let body: () -> Void
+    init(_ body: @escaping () -> Void) { self.body = body }
 }
