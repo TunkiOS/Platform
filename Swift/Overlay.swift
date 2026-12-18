@@ -1,5 +1,7 @@
 @_exported import CTKP
+#if !hasFeature(Embedded)
 import Foundation
+#endif
 #if canImport(CoreGraphics)
 import CoreGraphics
 #endif
@@ -173,6 +175,32 @@ public struct GestureEvent: Equatable {
         direction = PlatformVector(dx: g.direction.x, dy: g.direction.y)
     }
 }
+
+#if hasFeature(Embedded)
+/// A point. Embedded Swift has no CoreGraphics or Foundation, so the layer declares the geometry types it uses, with the same names and shapes.
+public struct CGPoint: Hashable {
+    public var x: Double
+    public var y: Double
+    public init(x: Double, y: Double) { (self.x, self.y) = (x, y) }
+    public static let zero = CGPoint(x: 0, y: 0)
+}
+
+/// A size, declared for Embedded Swift like `CGPoint`.
+public struct CGSize: Hashable {
+    public var width: Double
+    public var height: Double
+    public init(width: Double, height: Double) { (self.width, self.height) = (width, height) }
+    public static let zero = CGSize(width: 0, height: 0)
+}
+
+/// A rectangle, declared for Embedded Swift like `CGPoint`.
+public struct CGRect: Hashable {
+    public var origin: CGPoint
+    public var size: CGSize
+    public init(origin: CGPoint, size: CGSize) { (self.origin, self.size) = (origin, size) }
+    public static let zero = CGRect(origin: .zero, size: .zero)
+}
+#endif
 
 /// A displacement, in the same units as the point it is applied to. Foundation on every platform has `CGPoint` and `CGSize`, but not `CGVector`, so the layer has its own.
 public struct PlatformVector: Hashable {
