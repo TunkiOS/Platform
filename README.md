@@ -12,7 +12,10 @@ provide its own: Linux, Android, ChromeOS, PureDarwin, or a test double.
 - `Posix/` is a platform library for systems with POSIX threads and clocks,
   built as a shared object (`libTunkiPlatform.so`, or `.dylib` on the Mac)
   for Linux, Android and ChromeOS. It is headless: a drawing backend
-  replaces its window functions.
+  replaces its window functions. Its `org.tunki.midi` extension runs on the
+  ALSA sequencer, which it opens at run time (`Posix/tkp_midi_alsa.c`): where
+  libasound or the sequencer is missing, as on the Mac, that extension is
+  absent. No Bluetooth or Wi-Fi backend is in it.
 - `Loader/` is a small host-side loader for programs not written in Swift.
 - `Swift/` is the Swift side: a `Platform` protocol, and `CPlatform`, which
   loads a platform library by path and adapts its table to the protocol.
@@ -58,6 +61,7 @@ each its own table and header, and null when it has none:
 | `org.tunki.accessibility` | `TKPAccessibility.h` | An element tree for assistive technology, with its actions |
 | `org.tunki.input` | `TKPInput.h` | Game controllers and motion and environment sensors |
 | `org.tunki.audio` | `TKPAudio.h` | Output and input streams of sample frames, through a queue the loop fills (or a callback on the audio thread) |
+| `org.tunki.midi` | `TKPMIDI.h` | The system's MIDI sources and destinations: receiving, sending, and endpoints a program creates for others to see; what Core MIDI is built on |
 | `org.tunki.permissions` | `TKPPermissions.h` | One place to ask for, and learn the answer to, a permission such as location, Bluetooth or notifications |
 
 Names are reverse-DNS so that a provider outside this project can add its
