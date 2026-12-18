@@ -40,6 +40,8 @@ jobs:
           ctest --test-dir build --output-on-failure
       - name: ABI check
         if: matrix.compiler == 'clang'
+        env:
+          CC: clang
         run: Scripts/check-abi.sh
       - name: Build the library with the script
         env:
