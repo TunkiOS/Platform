@@ -1,7 +1,7 @@
 #!/bin/bash
 # Builds the POSIX platform library for this machine and runs the platform
 # layer's tests on it: the C test through the library's table, the loader,
-# the Swift layer over the same library, and the ABI check.
+# the Swift layer (through SwiftPM) over the same library, and the ABI check.
 #
 # Usage: Scripts/test-platform.sh
 set -eu
@@ -17,14 +17,10 @@ esac
 "$out/tkp_tests"
 "$cc" -Wall -Wextra -Iinclude Loader/tkp_loader.c Tests/loader_tests.c -o "$out/loader_tests" ${extra[@]+"${extra[@]}"}
 "$out/loader_tests" "$lib"
-if command -v swiftc >/dev/null; then
-    mkdir -p "$out/modules"
-    swiftc -parse-as-library -module-name TunkiPlatform -emit-module -emit-module-path "$out/modules/TunkiPlatform.swiftmodule" \
-        -emit-library -o "$out/libTKPSwift.$swift_suffix" -Xcc -fmodule-map-file=include/module.modulemap -I include Swift/*.swift
-    swiftc -I "$out/modules" -I include -Xcc -fmodule-map-file=include/module.modulemap \
-        Tests/SwiftRunner/main.swift -L "$out" -lTKPSwift "${rpath[@]}" -o "$out/platform_tests"
-    "$out/platform_tests" "$lib"
+if command -v swift >/dev/null; then
+    swift build
+    swift run tkp-swift-tests "$lib"
 else
-    echo "swiftc not found: skipping the Swift tests"
+    echo "swift not found: skipping the Swift tests"
 fi
 Scripts/check-abi.sh
