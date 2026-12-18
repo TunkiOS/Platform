@@ -10,6 +10,10 @@ jobs:
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
+      - name: Use Xcode 27
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.3.app
+          swift --version
       - name: Tests and ABI check
         run: Scripts/test-platform.sh
       - name: SwiftPM
@@ -50,7 +54,7 @@ jobs:
 
   linux-swift:
     runs-on: ubuntu-24.04
-    container: swift:6.2
+    container: swift:6.4.4
     steps:
       - uses: actions/checkout@v4
       - name: Build
@@ -81,19 +85,19 @@ jobs:
 
   wasm:
     runs-on: ubuntu-24.04
-    container: swift:6.2
+    container: swift:6.4.4
     steps:
       - uses: actions/checkout@v4
       - name: Install the WebAssembly SDK
         run: |
-          swift sdk install https://download.swift.org/swift-6.2.4-release/wasm-sdk/swift-6.2.4-RELEASE/swift-6.2.4-RELEASE_wasm.artifactbundle.tar.gz \
-            --checksum 32fdb8772d73bb174f77b5c59bc88a0d55003d75712832129394d3465158fb43
+          swift sdk install https://download.swift.org/swift-6.4.4-release/wasm-sdk/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE_wasm.artifactbundle.tar.gz \
+            --checksum 01e9c7af493f398d545050d5279901fff0fd9f3d0bd2fb345fd5ea862063a734
           swift sdk list
       - name: Full Swift
         run: |
-          swift build --swift-sdk swift-6.2.4-RELEASE_wasm --target CTKP
-          swift build --swift-sdk swift-6.2.4-RELEASE_wasm --target TunkiPlatform
+          swift build --swift-sdk swift-6.4.4-RELEASE_wasm --target CTKP
+          swift build --swift-sdk swift-6.4.4-RELEASE_wasm --target TunkiPlatform
       - name: Embedded Swift
         run: |
-          swift build --swift-sdk swift-6.2.4-RELEASE_wasm-embedded --target CTKP
-          swift build -c release --swift-sdk swift-6.2.4-RELEASE_wasm-embedded --target TunkiPlatform
+          swift build --swift-sdk swift-6.4.4-RELEASE_wasm-embedded --target CTKP
+          swift build -c release --swift-sdk swift-6.4.4-RELEASE_wasm-embedded --target TunkiPlatform
