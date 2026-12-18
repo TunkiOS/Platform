@@ -13,7 +13,6 @@ project(TunkiPlatform VERSION 1.0 LANGUAGES C)
 #
 # Options:
 #   TKP_BUILD_TESTS   build and register the C tests with CTest (default ON at top level)
-#   TKP_BUILD_SWIFT   build the Swift layer too, with the Ninja generator (default OFF; SwiftPM is the usual way)
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 
@@ -23,7 +22,6 @@ else()
   set(_tkp_top_level OFF)
 endif()
 option(TKP_BUILD_TESTS "Build the platform layer's C tests" ${_tkp_top_level})
-option(TKP_BUILD_SWIFT "Build the Swift layer" OFF)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -61,17 +59,6 @@ if(CMAKE_SYSTEM_NAME MATCHES "Linux|Android")
   target_link_options(TKPPOSIX PRIVATE -Wl,-soname,libTunkiPlatform.so)
 elseif(APPLE)
   set_target_properties(TKPPOSIX PROPERTIES INSTALL_NAME_DIR "@rpath" BUILD_WITH_INSTALL_NAME_DIR ON)
-endif()
-
-if(TKP_BUILD_SWIFT)
-  enable_language(Swift)
-  file(GLOB _tkp_swift_sources CONFIGURE_DEPENDS Swift/*.swift)
-  add_library(TunkiPlatformSwift STATIC ${_tkp_swift_sources})
-  set_target_properties(TunkiPlatformSwift PROPERTIES Swift_MODULE_NAME TunkiPlatform)
-  target_compile_options(TunkiPlatformSwift PRIVATE
-    "SHELL:-Xcc -fmodule-map-file=${CMAKE_CURRENT_SOURCE_DIR}/include/module.modulemap"
-    "SHELL:-I ${CMAKE_CURRENT_SOURCE_DIR}/include")
-  target_link_libraries(TunkiPlatformSwift PUBLIC TKPHeaders)
 endif()
 
 if(TKP_BUILD_TESTS)
