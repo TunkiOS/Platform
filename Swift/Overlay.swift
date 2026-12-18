@@ -158,7 +158,7 @@ public struct GestureEvent: Equatable {
     /// For a rotation, the change of angle in radians.
     public var rotation: Double
     /// For a swipe, the direction as a unit vector.
-    public var direction: CGVector
+    public var direction: PlatformVector
 
     internal init(_ g: TKPEvent.__Unnamed_union_u.__Unnamed_struct_gesture) {
         switch g.kind {
@@ -170,6 +170,14 @@ public struct GestureEvent: Equatable {
         location = g.location.cgPoint
         magnification = g.magnification
         rotation = g.rotation
-        direction = CGVector(dx: g.direction.x, dy: g.direction.y)
+        direction = PlatformVector(dx: g.direction.x, dy: g.direction.y)
     }
+}
+
+/// A displacement, in the same units as the point it is applied to. Foundation on every platform has `CGPoint` and `CGSize`, but not `CGVector`, so the layer has its own.
+public struct PlatformVector: Hashable {
+    public var dx: Double
+    public var dy: Double
+
+    public init(dx: Double, dy: Double) { (self.dx, self.dy) = (dx, dy) }
 }
