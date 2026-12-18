@@ -3,6 +3,7 @@
 #include "TKP.h"
 #include "TKPBluetooth.h"
 #include "TKPDisplay.h"
+#include "TKPLog.h"
 #include "TKPNetwork.h"
 #include "TKPPermissions.h"
 #include "TKPStorage.h"
@@ -70,6 +71,23 @@ static midi_listing midi_list(const TKPMIDIInterface *midi, int32_t wanted) {
     midi_listing listing = { .wanted = wanted };
     midi->enumerate(on_midi_endpoint, &listing);
     return listing;
+}
+
+/* The records the POSIX library's log capture hook delivered. */
+typedef void (*LogCapture)(void *context, const char *subsystem, const char *category, TKPLogType type, const char *message);
+void TKPPosixSetLogCapture(LogCapture capture, void *context);
+static struct { char subsystem[32], category[32], message[64]; bool has_subsystem, has_category; TKPLogType type; } records[8];
+static int record_count;
+static void on_log(void *context, const char *subsystem, const char *category, TKPLogType type, const char *message) {
+    (void)context;
+    if (record_count >= 8) return;
+    snprintf(records[record_count].subsystem, sizeof records[0].subsystem, "%s", subsystem ? subsystem : "");
+    snprintf(records[record_count].category, sizeof records[0].category, "%s", category ? category : "");
+    snprintf(records[record_count].message, sizeof records[0].message, "%s", message);
+    records[record_count].has_subsystem = subsystem != NULL;
+    records[record_count].has_category = category != NULL;
+    records[record_count].type = type;
+    record_count++;
 }
 
 static int events, resized, redraws, wakes, fired;
@@ -176,6 +194,49 @@ int main(void) {
     CHECK(memcmp(random_a, random_b, 16) != 0);
     CHECK(platform->randomBytes(NULL, 4) == kTKPStatusInvalid && platform->randomBytes(NULL, 0) == kTKPStatusSuccess);
     platform->log(kTKPLogDebug, "tests", "log works");
+
+    /* The log extension: logs by subsystem and category, and records a test can capture. */
+    const TKPLogInterface *logging = platform->extension(kTKPLogExtension, kTKPLogVersion);
+    CHECK(logging != NULL && logging->size >= sizeof(TKPLogInterface) && logging->version == kTKPLogVersion);
+    CHECK(platform->extension(kTKPLogExtension, 0) == NULL);
+    if (logging) {
+        TKPLogRef log = NULL, plain = NULL;
+        CHECK(logging->create("org.tunki.tests", "capture", NULL) == kTKPStatusInvalid);
+        CHECK(logging->create("org.tunki.tests", "capture", &log) == kTKPStatusSuccess && log);
+        CHECK(logging->create(NULL, NULL, &plain) == kTKPStatusSuccess && plain);
+        CHECK(logging->isEnabled(log, kTKPLogTypeError) && logging->isEnabled(log, kTKPLogTypeFault));
+        CHECK(!logging->isEnabled(log, (TKPLogType)99));
+
+        TKPPosixSetLogCapture(on_log, NULL);
+        CHECK(logging->isEnabled(log, kTKPLogTypeDebug));
+        logging->write(log, kTKPLogTypeDefault, "one");
+        logging->write(log, kTKPLogTypeInfo, "two");
+        logging->write(log, kTKPLogTypeDebug, "three");
+        logging->write(log, kTKPLogTypeError, "four h\xc3\xa9");
+        logging->write(log, kTKPLogTypeFault, "five");
+        logging->write(plain, kTKPLogTypeInfo, "plain");
+        logging->write(NULL, kTKPLogTypeDefault, "default log");
+        logging->write(log, kTKPLogTypeInfo, NULL);
+        logging->write(log, (TKPLogType)99, "bad type");
+        TKPPosixSetLogCapture(NULL, NULL);
+        logging->write(log, kTKPLogTypeFault, "after capture ended");
+
+        CHECK(record_count == 7);
+        if (record_count == 7) {
+            CHECK(strcmp(records[0].subsystem, "org.tunki.tests") == 0 && strcmp(records[0].category, "capture") == 0);
+            CHECK(strcmp(records[0].message, "one") == 0 && records[0].type == kTKPLogTypeDefault);
+            CHECK(records[1].type == kTKPLogTypeInfo && records[2].type == kTKPLogTypeDebug);
+            CHECK(records[3].type == kTKPLogTypeError && strcmp(records[3].message, "four h\xc3\xa9") == 0);
+            CHECK(records[4].type == kTKPLogTypeFault && strcmp(records[4].message, "five") == 0);
+            CHECK(!records[5].has_subsystem && !records[5].has_category && strcmp(records[5].message, "plain") == 0);
+            CHECK(!records[6].has_subsystem && strcmp(records[6].message, "default log") == 0);
+        }
+        /* Types have the Darwin log's values, so a record passes through unchanged. */
+        CHECK(kTKPLogTypeDefault == 0 && kTKPLogTypeInfo == 1 && kTKPLogTypeDebug == 2 && kTKPLogTypeError == 0x10 && kTKPLogTypeFault == 0x11);
+        logging->destroy(log);
+        logging->destroy(plain);
+        logging->destroy(NULL);
+    }
     CHECK(platform->implementationVersion && platform->implementationVersion[0]);
 
     /* Work posted from another thread runs on the loop's thread, and stop ends run. */
