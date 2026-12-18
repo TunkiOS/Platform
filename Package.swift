@@ -18,6 +18,9 @@ let package = Package(
         .library(name: "TunkiPlatform", targets: ["TunkiPlatform"]),
         .library(name: "TunkiPlatformPOSIX", type: .dynamic, targets: ["TunkiPlatformPOSIX"]),
     ],
+    dependencies: [
+        .package(url: "https://github.com/PureSwift/Bluetooth.git", from: "8.2.1"),
+    ],
     targets: [
         .target(
             name: "CTKP",
@@ -28,7 +31,7 @@ let package = Package(
         ),
         .target(
             name: "TunkiPlatform",
-            dependencies: ["CTKP"],
+            dependencies: ["CTKP", .product(name: "Bluetooth", package: "Bluetooth")],
             path: "Swift"
         ),
         .target(

@@ -12,8 +12,10 @@ project(TunkiPlatform VERSION 1.0 LANGUAGES C)
 # Linux, Android (the NDK's toolchain file), ChromeOS and macOS.
 #
 # Options:
+#   TKP_BUILD_SWIFT   build the Swift layer too (Ninja generator). It needs the Bluetooth package:
+#                     an installed one found with find_package(Bluetooth), or a Bluetooth
+#                     target already in the build; with TKP_FETCH_BLUETOOTH it is fetched (default OFF)
 #   TKP_BUILD_TESTS   build and register the C tests with CTest (default ON at top level)
-#   TKP_BUILD_SWIFT   build the Swift layer too, with the Ninja generator (default OFF; SwiftPM is the usual way)
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 
@@ -22,8 +24,9 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
 else()
   set(_tkp_top_level OFF)
 endif()
-option(TKP_BUILD_TESTS "Build the platform layer's C tests" ${_tkp_top_level})
 option(TKP_BUILD_SWIFT "Build the Swift layer" OFF)
+option(TKP_FETCH_BLUETOOTH "Fetch the Bluetooth package when the Swift layer needs it and none is found" OFF)
+option(TKP_BUILD_TESTS "Build the platform layer's C tests" ${_tkp_top_level})
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -65,13 +68,33 @@ endif()
 
 if(TKP_BUILD_SWIFT)
   enable_language(Swift)
+  if(NOT TARGET Bluetooth)
+    list(APPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/cmake)
+    find_package(Bluetooth QUIET)
+  endif()
+  if(NOT TARGET Bluetooth AND NOT TARGET Bluetooth::Bluetooth AND TKP_FETCH_BLUETOOTH)
+    include(FetchContent)
+    FetchContent_Declare(Bluetooth GIT_REPOSITORY https://github.com/PureSwift/Bluetooth.git GIT_TAG 8.2.1)
+    FetchContent_GetProperties(Bluetooth)
+    if(NOT bluetooth_POPULATED)
+      FetchContent_Populate(Bluetooth)
+      add_subdirectory(${bluetooth_SOURCE_DIR} ${bluetooth_BINARY_DIR} EXCLUDE_FROM_ALL)
+    endif()
+  endif()
+  if(TARGET Bluetooth::Bluetooth)
+    set(_tkp_bluetooth Bluetooth::Bluetooth)
+  elseif(TARGET Bluetooth)
+    set(_tkp_bluetooth Bluetooth)
+  else()
+    message(FATAL_ERROR "TKP_BUILD_SWIFT needs the Bluetooth package: install it where find_package(Bluetooth) finds it (CMAKE_PREFIX_PATH), or pass -DTKP_FETCH_BLUETOOTH=ON")
+  endif()
   file(GLOB _tkp_swift_sources CONFIGURE_DEPENDS Swift/*.swift)
   add_library(TunkiPlatformSwift STATIC ${_tkp_swift_sources})
   set_target_properties(TunkiPlatformSwift PROPERTIES Swift_MODULE_NAME TunkiPlatform)
   target_compile_options(TunkiPlatformSwift PRIVATE
     "SHELL:-Xcc -fmodule-map-file=${CMAKE_CURRENT_SOURCE_DIR}/include/module.modulemap"
     "SHELL:-I ${CMAKE_CURRENT_SOURCE_DIR}/include")
-  target_link_libraries(TunkiPlatformSwift PUBLIC TKPHeaders)
+  target_link_libraries(TunkiPlatformSwift PUBLIC TKPHeaders ${_tkp_bluetooth})
 endif()
 
 if(TKP_BUILD_TESTS)
