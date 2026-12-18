@@ -58,7 +58,7 @@ public final class PlatformPermissions {
     }
 
     /// Asks the person if the status is not determined. `handler` is told the answer inside the platform's loop, also when it was already decided, and whenever the person later changes it.
-    public func request(_ permission: Permission, handler: @escaping (Permission, PermissionStatus) -> Void) throws {
+    public func request(_ permission: Permission, handler: @escaping (Permission, PermissionStatus) -> Void) throws(PlatformError) {
         self.handler = handler
         var callbacks = TKPPermissionsHandler(size: UInt32(MemoryLayout<TKPPermissionsHandler>.size), context: Unmanaged.passUnretained(self).toOpaque()) { context, permission, status in
             let owner = Unmanaged<PlatformPermissions>.fromOpaque(context!).takeUnretainedValue()
@@ -71,7 +71,7 @@ public final class PlatformPermissions {
 
 extension CPlatform {
     /// The platform's permissions; throws `.unsupported` if it has none.
-    public func permissions() throws -> PlatformPermissions {
+    public func permissions() throws(PlatformError) -> PlatformPermissions {
         PlatformPermissions(table: try requireTable(kTKPPermissionsExtension, kTKPPermissionsVersion, as: TKPPermissionsInterface.self))
     }
 }
