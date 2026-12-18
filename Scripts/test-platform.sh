@@ -13,7 +13,7 @@ case $(uname) in
 Darwin) swift_suffix=dylib; rpath=(-Xlinker -rpath -Xlinker "$PWD/$out"); extra=() ;;
 *) swift_suffix=so; rpath=(-Xlinker -rpath -Xlinker "$PWD/$out"); extra=(-lpthread -ldl) ;;
 esac
-"$cc" -Wall -Wextra -Iinclude Posix/tkp_posix.c Posix/tkp_midi_alsa.c Tests/tkp_tests.c -o "$out/tkp_tests" ${extra[@]+"${extra[@]}"}
+"$cc" -Wall -Wextra -Iinclude Posix/tkp_posix.c Posix/tkp_midi_alsa.c Posix/tkp_log.c Tests/tkp_tests.c -o "$out/tkp_tests" ${extra[@]+"${extra[@]}"}
 "$out/tkp_tests"
 "$cc" -Wall -Wextra -Iinclude Loader/tkp_loader.c Tests/loader_tests.c -o "$out/loader_tests" ${extra[@]+"${extra[@]}"}
 "$out/loader_tests" "$lib"
