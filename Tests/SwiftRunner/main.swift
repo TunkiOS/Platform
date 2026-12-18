@@ -157,14 +157,14 @@ final class RadioWatcher: BluetoothCentralDelegate, BluetoothPeripheralDelegate 
     func centralDidUpdateState(_ central: BluetoothCentral) { log.append("state \(central.state)") }
     func central(_ central: BluetoothCentral, didDiscover peripheral: BluetoothPeripheral, advertisement: BluetoothAdvertisement, rssi: Int) {
         found = peripheral
-        log.append("found \(advertisement.localName ?? "-") \(advertisement.serviceUUIDs) \(rssi) tx \(advertisement.txPowerLevel ?? 0)")
+        log.append("found \(advertisement.localName ?? "-") \(advertisement.serviceUUIDs.map(\.rawValue)) \(rssi) tx \(advertisement.txPowerLevel ?? 0)")
     }
     func central(_ central: BluetoothCentral, didConnect peripheral: BluetoothPeripheral) { log.append("connected") }
     func central(_ central: BluetoothCentral, didFailToConnect peripheral: BluetoothPeripheral, error: PlatformError) { log.append("failed \(error.status.rawValue)") }
     func central(_ central: BluetoothCentral, didDisconnect peripheral: BluetoothPeripheral, error: PlatformError?) { log.append("disconnected \(error == nil)") }
-    func peripheral(_ peripheral: BluetoothPeripheral, didDiscoverServices error: PlatformError?) { log.append("services \(peripheral.services.map(\.uuid))") }
+    func peripheral(_ peripheral: BluetoothPeripheral, didDiscoverServices error: PlatformError?) { log.append("services \(peripheral.services.map(\.uuid.rawValue))") }
     func peripheral(_ peripheral: BluetoothPeripheral, didDiscoverCharacteristicsFor service: BluetoothService, error: PlatformError?) {
-        log.append("characteristics \(service.characteristics.map { "\($0.uuid):\($0.properties.contains(.notify))" })")
+        log.append("characteristics \(service.characteristics.map { "\($0.uuid.rawValue):\($0.properties.contains(.notify))" })")
     }
     func peripheral(_ peripheral: BluetoothPeripheral, didUpdateValueFor characteristic: BluetoothCharacteristic, error: PlatformError?) { log.append("value \(characteristic.value ?? [])") }
     func peripheral(_ peripheral: BluetoothPeripheral, didWriteValueFor characteristic: BluetoothCharacteristic, error: PlatformError?) { log.append("wrote") }
@@ -242,7 +242,7 @@ do {
     let watcher = RadioWatcher()
     let central = try BluetoothCentral(platform: withRadio, delegate: watcher)
     check(central.state == .poweredOn, "the radio is on")
-    try central.scan(services: ["180D"])
+    try central.scan(services: [.bit16(0x180D)])
     guard let device = watcher.found else { fatalError("no device") }
     check(watcher.log == ["found Dev [\"180D\"] -60 tx -4"], "an advertisement is read into its parts: \(watcher.log)")
     device.delegate = watcher
@@ -263,6 +263,9 @@ do {
     watcher.log.removeAll()
     try central.connect(device)
     check(watcher.log == ["failed 4"], "a failed connect reaches the delegate")
+    let wide = BluetoothAdvertisement(rawData: [3, 0x03, 0x0D, 0x18, 5, 0x05, 0x34, 0x12, 0x00, 0x00, 17, 0x07] + Array((0..<16).map { UInt8($0) }))
+    check(wide.serviceUUIDs == [.bit16(0x180D), .bit32(0x1234), BluetoothUUID(rawValue: "0F0E0D0C-0B0A-0908-0706-050403020100")!], "16, 32 and 128-bit service UUIDs are typed: \(wide.serviceUUIDs.map(\.rawValue))")
+    check(BluetoothUUID(normalizing: "0000180D-0000-1000-8000-00805F9B34FB") == .bit16(0x180D), "a long form of a 16-bit UUID is the same UUID")
     check(BluetoothAdvertisement(rawData: [9, 0x09, 0x41]).localName == nil, "a truncated advertisement record is ignored")
     check((try? BluetoothCentral(platform: platform)) == nil, "no radio throws")
 } catch {
