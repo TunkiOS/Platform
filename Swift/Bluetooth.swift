@@ -1,4 +1,5 @@
 import CTKP
+@_exported import Bluetooth
 #if !hasFeature(Embedded)
 import Foundation
 #endif
@@ -48,13 +49,30 @@ public struct GATTProperties: OptionSet, Hashable {
     public static let indicate = GATTProperties(rawValue: TKPGATTProperties.indicate.rawValue)
 }
 
+extension BluetoothUUID {
+    /// The shortest form of the UUID: a 128-bit UUID built on the Bluetooth base UUID becomes its 16 or 32-bit form, so that `"180D"` and `"0000180D-0000-1000-8000-00805F9B34FB"` give equal values.
+    public var normalized: BluetoothUUID {
+        guard case .bit128 = self else { return self }
+        let text = rawValue.uppercased()
+        guard text.count == 36, text.hasSuffix("-0000-1000-8000-00805F9B34FB"),
+              let prefix = UInt32(text.prefix(8), radix: 16) else { return self }
+        return prefix <= 0xFFFF ? .bit16(UInt16(prefix)) : .bit32(prefix)
+    }
+
+    /// Reads UUID text in any of the three forms, as the shortest form.
+    public init?(normalizing text: String) {
+        guard let uuid = BluetoothUUID(rawValue: text) else { return nil }
+        self = uuid.normalized
+    }
+}
+
 /// What a device advertised, read out of its raw advertising data.
 public struct BluetoothAdvertisement: Equatable {
     public var localName: String?
     public var manufacturerData: [UInt8]?
-    /// The services the device advertises, as UUID text (16-bit ones in their short form).
-    public var serviceUUIDs: [String]
-    public var serviceData: [String: [UInt8]]
+    /// The services the device advertises.
+    public var serviceUUIDs: [BluetoothUUID]
+    public var serviceData: [BluetoothUUID: [UInt8]]
     /// The transmit power in dBm, if given.
     public var txPowerLevel: Int?
     public var rawData: [UInt8]
@@ -78,39 +96,23 @@ public struct BluetoothAdvertisement: Equatable {
             case 0x0A: txPowerLevel = body.first.map { Int(Int8(bitPattern: $0)) }
             case 0xFF: manufacturerData = body
             case 0x02, 0x03:
-                for pair in stride(from: 0, to: body.count - 1, by: 2) { serviceUUIDs.append(Self.shortUUID(Array(body[pair..<pair + 2]))) }
+                for start in stride(from: 0, to: body.count - 1, by: 2) { if let uuid = BluetoothUUID(data: Array(body[start..<start + 2])) { serviceUUIDs.append(uuid) } }
+            case 0x04, 0x05:
+                for start in stride(from: 0, to: body.count - 3, by: 4) { if let uuid = BluetoothUUID(data: Array(body[start..<start + 4])) { serviceUUIDs.append(uuid) } }
             case 0x06, 0x07:
-                for start in stride(from: 0, to: body.count - 15, by: 16) { serviceUUIDs.append(Self.longUUID(Array(body[start..<start + 16]))) }
-            case 0x16 where body.count >= 2: serviceData[Self.shortUUID(Array(body[0..<2]))] = Array(body[2...])
+                for start in stride(from: 0, to: body.count - 15, by: 16) { if let uuid = BluetoothUUID(data: Array(body[start..<start + 16]))?.normalized { serviceUUIDs.append(uuid) } }
+            case 0x16 where body.count >= 2:
+                if let uuid = BluetoothUUID(data: Array(body[0..<2])) { serviceData[uuid] = Array(body[2...]) }
             default: break
             }
             index += length + 1
         }
     }
-
-    private static func hex(_ byte: UInt8) -> String {
-        let digits: [Character] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "A", "B", "C", "D", "E", "F"]
-        return String(digits[Int(byte >> 4)]) + String(digits[Int(byte & 15)])
-    }
-
-    private static func shortUUID(_ littleEndian: [UInt8]) -> String {
-        hex(littleEndian[1]) + hex(littleEndian[0])
-    }
-
-    private static func longUUID(_ littleEndian: [UInt8]) -> String {
-        let big = Array(littleEndian.reversed())
-        var text = ""
-        for (index, byte) in big.enumerated() {
-            if index == 4 || index == 6 || index == 8 || index == 10 { text += "-" }
-            text += hex(byte)
-        }
-        return text
-    }
 }
 
 /// A characteristic of a service.
 public final class BluetoothCharacteristic {
-    public let uuid: String
+    public let uuid: BluetoothUUID
     public let properties: GATTProperties
     /// The last value read or notified, if any.
     public internal(set) var value: [UInt8]?
@@ -121,14 +123,14 @@ public final class BluetoothCharacteristic {
     public unowned let service: BluetoothService
 #endif
 
-    fileprivate init(uuid: String, properties: GATTProperties, service: BluetoothService) {
+    fileprivate init(uuid: BluetoothUUID, properties: GATTProperties, service: BluetoothService) {
         (self.uuid, self.properties, self.service) = (uuid, properties, service)
     }
 }
 
 /// A service of a peripheral.
 public final class BluetoothService {
-    public let uuid: String
+    public let uuid: BluetoothUUID
     public let isPrimary: Bool
     /// The characteristics found so far; empty until `discoverCharacteristics`.
     public internal(set) var characteristics: [BluetoothCharacteristic] = []
@@ -138,7 +140,7 @@ public final class BluetoothService {
     public unowned let peripheral: BluetoothPeripheral
 #endif
 
-    fileprivate init(uuid: String, isPrimary: Bool, peripheral: BluetoothPeripheral) {
+    fileprivate init(uuid: BluetoothUUID, isPrimary: Bool, peripheral: BluetoothPeripheral) {
         (self.uuid, self.isPrimary, self.peripheral) = (uuid, isPrimary, peripheral)
     }
 }
@@ -188,26 +190,26 @@ public final class BluetoothPeripheral {
 
     /// Finds a service's characteristics.
     public func discoverCharacteristics(for service: BluetoothService) throws {
-        try central.submit(.characteristics(self, service)) { central.table.pointee.discoverCharacteristics($0, identifier, service.uuid) }
+        try central.submit(.characteristics(self, service)) { central.table.pointee.discoverCharacteristics($0, identifier, service.uuid.rawValue) }
     }
 
     /// Reads a characteristic; the value arrives at the delegate.
     public func readValue(for characteristic: BluetoothCharacteristic) throws {
-        try central.submit(.read(self, characteristic)) { central.table.pointee.read($0, identifier, characteristic.uuid) }
+        try central.submit(.read(self, characteristic)) { central.table.pointee.read($0, identifier, characteristic.uuid.rawValue) }
     }
 
     /// Writes a value. With a response the delegate hears how it went; without, nothing comes back.
     public func writeValue(_ value: [UInt8], for characteristic: BluetoothCharacteristic, withResponse: Bool) throws {
         if withResponse {
-            try central.submit(.write(self, characteristic)) { central.table.pointee.write($0, identifier, characteristic.uuid, value, value.count, true) }
+            try central.submit(.write(self, characteristic)) { central.table.pointee.write($0, identifier, characteristic.uuid.rawValue, value, value.count, true) }
         } else {
-            try central.table.pointee.write(0, identifier, characteristic.uuid, value, value.count, false).check()
+            try central.table.pointee.write(0, identifier, characteristic.uuid.rawValue, value, value.count, false).check()
         }
     }
 
     /// Starts or stops notifications of a characteristic's value.
     public func setNotifyValue(_ enabled: Bool, for characteristic: BluetoothCharacteristic) throws {
-        try central.table.pointee.setNotifications(identifier, characteristic.uuid, enabled).check()
+        try central.table.pointee.setNotifications(identifier, characteristic.uuid.rawValue, enabled).check()
         characteristic.isNotifying = enabled
     }
 
@@ -290,7 +292,7 @@ public final class BluetoothCentral {
             let central = Unmanaged<BluetoothCentral>.fromOpaque(context!).takeUnretainedValue()
             guard case .services(let peripheral)? = central.pending.removeValue(forKey: request) else { return }
             if status == .success {
-                peripheral.services = (0..<count).map { BluetoothService(uuid: String(cString: services![$0]!), isPrimary: true, peripheral: peripheral) }
+                peripheral.services = (0..<count).compactMap { index in BluetoothUUID(normalizing: String(cString: services![index]!)).map { BluetoothService(uuid: $0, isPrimary: true, peripheral: peripheral) } }
             }
             peripheral.delegate?.peripheral(peripheral, didDiscoverServices: status == .success ? nil : PlatformError(status))
         }
@@ -298,8 +300,10 @@ public final class BluetoothCentral {
             let central = Unmanaged<BluetoothCentral>.fromOpaque(context!).takeUnretainedValue()
             guard case .characteristics(let peripheral, let service)? = central.pending.removeValue(forKey: request) else { return }
             if status == .success {
-                service.characteristics = (0..<count).map {
-                    BluetoothCharacteristic(uuid: String(cString: uuids![$0]!), properties: GATTProperties(rawValue: properties![$0]), service: service)
+                service.characteristics = (0..<count).compactMap { index in
+                    BluetoothUUID(normalizing: String(cString: uuids![index]!)).map {
+                        BluetoothCharacteristic(uuid: $0, properties: GATTProperties(rawValue: properties![index]), service: service)
+                    }
                 }
             }
             peripheral.delegate?.peripheral(peripheral, didDiscoverCharacteristicsFor: service, error: status == .success ? nil : PlatformError(status))
@@ -312,7 +316,7 @@ public final class BluetoothCentral {
                 (peripheral, characteristic) = (owner, target)
             } else if request == 0 {
                 peripheral = central.peripheral(String(cString: device!), name: nil)
-                let wanted = String(cString: uuid!)
+                let wanted = BluetoothUUID(normalizing: String(cString: uuid!))
                 characteristic = peripheral.services.lazy.flatMap { $0.characteristics }.first { $0.uuid == wanted }
             } else {
                 return
@@ -335,8 +339,8 @@ public final class BluetoothCentral {
     public var state: BluetoothState { BluetoothState(table.pointee.state()) }
 
     /// Scans for devices advertising one of `services` (UUID text), or any when empty.
-    public func scan(services: [String] = [], allowDuplicates: Bool = false) throws {
-        var pointers = services.map { UnsafePointer<CChar>(strdup($0)) }
+    public func scan(services: [BluetoothUUID] = [], allowDuplicates: Bool = false) throws {
+        var pointers = services.map { UnsafePointer<CChar>(strdup($0.rawValue)) }
         defer { pointers.forEach { free(UnsafeMutablePointer(mutating: $0)) } }
         try table.pointee.startScan(&pointers, pointers.count, allowDuplicates).check()
     }
