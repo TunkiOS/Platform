@@ -44,9 +44,9 @@ public final class DisplayLink {
 /// What a compositor takes from the platform: frame timing, and a way to show a frame.
 public protocol DisplayProviding: AnyObject {
     /// Makes a stopped display link for a display; `handler` gets the time of the frame being shown and of the next.
-    func makeDisplayLink(display: Int, handler: @escaping (_ timestamp: Double, _ targetTimestamp: Double) -> Void) throws -> DisplayLink
+    func makeDisplayLink(display: Int, handler: @escaping (_ timestamp: Double, _ targetTimestamp: Double) -> Void) throws(PlatformError) -> DisplayLink
     /// Shows a frame of premultiplied BGRA pixels in the window; throws if the platform refuses it.
-    func present(window: PlatformWindow, bgra pixels: UnsafeRawPointer, width: Int, height: Int, bytesPerRow: Int) throws
+    func present(window: PlatformWindow, bgra pixels: UnsafeRawPointer, width: Int, height: Int, bytesPerRow: Int) throws(PlatformError)
 }
 
 extension CPlatform {
@@ -77,18 +77,18 @@ extension CPlatform {
     }
 
     /// The table of an extension, or throws `.unsupported` if the platform has none.
-    internal func requireTable<Table>(_ name: String, _ version: Int32, as type: Table.Type) throws -> UnsafePointer<Table> {
+    internal func requireTable<Table>(_ name: String, _ version: Int32, as type: Table.Type) throws(PlatformError) -> UnsafePointer<Table> {
         guard let raw = extensionTable(name, UInt32(version)) else { throw PlatformError(.unsupported) }
         return raw.assumingMemoryBound(to: Table.self)
     }
 
-    fileprivate func displayTable() throws -> UnsafePointer<TKPDisplayInterface> {
+    fileprivate func displayTable() throws(PlatformError) -> UnsafePointer<TKPDisplayInterface> {
         try requireTable(kTKPDisplayExtension, kTKPDisplayVersion, as: TKPDisplayInterface.self)
     }
 }
 
 extension CPlatform: DisplayProviding {
-    public func makeDisplayLink(display: Int, handler: @escaping (Double, Double) -> Void) throws -> DisplayLink {
+    public func makeDisplayLink(display: Int, handler: @escaping (Double, Double) -> Void) throws(PlatformError) -> DisplayLink {
         let table = try displayTable()
         let link = DisplayLink(table: table, handler: handler)
         var handle: OpaquePointer?
@@ -100,7 +100,7 @@ extension CPlatform: DisplayProviding {
         return link
     }
 
-    public func present(window: PlatformWindow, bgra pixels: UnsafeRawPointer, width: Int, height: Int, bytesPerRow: Int) throws {
+    public func present(window: PlatformWindow, bgra pixels: UnsafeRawPointer, width: Int, height: Int, bytesPerRow: Int) throws(PlatformError) {
         let table = try displayTable()
         var buffer = TKPPixelBuffer(size: UInt32(MemoryLayout<TKPPixelBuffer>.size), pixels: pixels,
                                       width: UInt32(width), height: UInt32(height), stride: bytesPerRow, format: .bgra8)
@@ -141,7 +141,7 @@ public struct PlatformStorage {
     fileprivate let table: UnsafePointer<TKPStorageInterface>
 
     /// The value stored under the key, or nil if there is none.
-    public func value(domain: String, key: String) throws -> [UInt8]? {
+    public func value(domain: String, key: String) throws(PlatformError) -> [UInt8]? {
         var length = 0
         var found = false
         try table.pointee.get(domain, key, nil, 0, &length, &found).check()
@@ -152,19 +152,19 @@ public struct PlatformStorage {
     }
 
     /// Stores a value, replacing any; throws if the platform could not keep it.
-    public func set(_ value: [UInt8], domain: String, key: String) throws {
+    public func set(_ value: [UInt8], domain: String, key: String) throws(PlatformError) {
         try table.pointee.set(domain, key, value, value.count).check()
     }
 
     /// Removes the key; removing an absent one is not an error.
-    public func remove(domain: String, key: String) throws {
+    public func remove(domain: String, key: String) throws(PlatformError) {
         try table.pointee.remove(domain, key).check()
     }
 
     /// The keys of a domain, in no fixed order.
-    public func keys(domain: String) throws -> [String] {
+    public func keys(domain: String) throws(PlatformError) -> [String] {
         var keys: [String] = []
-        try withUnsafeMutablePointer(to: &keys) { pointer in
+        try withUnsafeMutablePointer(to: &keys) { (pointer) throws(PlatformError) in
             try table.pointee.enumerate(domain, { context, key in
                 context!.assumingMemoryBound(to: [String].self).pointee.append(String(cString: key!))
                 return true
@@ -174,17 +174,17 @@ public struct PlatformStorage {
     }
 
     /// Removes every key of a domain.
-    public func purge(domain: String) throws { try table.pointee.purgeDomain(domain).check() }
+    public func purge(domain: String) throws(PlatformError) { try table.pointee.purgeDomain(domain).check() }
 }
 
 extension CPlatform {
     /// The platform's persistent storage; throws `.unsupported` if it has none.
-    public func storage() throws -> PlatformStorage {
+    public func storage() throws(PlatformError) -> PlatformStorage {
         PlatformStorage(table: try requireTable(kTKPStorageExtension, kTKPStorageVersion, as: TKPStorageInterface.self))
     }
 
     /// `count` bytes from the system's source of entropy.
-    public func randomBytes(count: Int) throws -> [UInt8] {
+    public func randomBytes(count: Int) throws(PlatformError) -> [UInt8] {
         var bytes = [UInt8](repeating: 0, count: count)
         try table.pointee.randomBytes(&bytes, count).check()
         return bytes
