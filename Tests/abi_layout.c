@@ -9,6 +9,7 @@
 #include "TKPInput.h"
 #include "TKPLoader.h"
 #include "TKPLocation.h"
+#include "TKPLog.h"
 #include "TKPNetwork.h"
 #include "TKPPermissions.h"
 #include "TKPSecrets.h"
@@ -23,6 +24,7 @@
 _Static_assert(sizeof(TKPStatus) == 4 && sizeof(TKPEventType) == 4 && sizeof(TKPPointerPhase) == 4, "core enumerations are 32 bits");
 _Static_assert(sizeof(TKPModifierFlags) == 4 && sizeof(TKPPointerButtons) == 4 && sizeof(TKPWatchEvents) == 4, "core option sets are 32 bits");
 _Static_assert(sizeof(TKPGATTProperties) == 1, "GATT properties are a byte");
+_Static_assert(sizeof(TKPLogType) == 4, "log types are 32 bits");
 _Static_assert(sizeof(TKPPixelFormat) == 4 && sizeof(TKPWindowState) == 4 && sizeof(TKPPermission) == 4, "extension enumerations are 32 bits");
 
 /* A struct the caller fills in begins with its size, so a callee can tell which fields exist. */
@@ -38,6 +40,7 @@ BEGINS_WITH_SIZE(TKPStorageInterface);
 BEGINS_WITH_SIZE(TKPBluetoothHandler);
 BEGINS_WITH_SIZE(TKPBluetoothServerHandler);
 BEGINS_WITH_SIZE(TKPBluetoothInterface);
+BEGINS_WITH_SIZE(TKPLogInterface);
 BEGINS_WITH_SIZE(TKPMIDIEndpointInfo);
 BEGINS_WITH_SIZE(TKPMIDIHandler);
 BEGINS_WITH_SIZE(TKPMIDIInterface);
@@ -73,6 +76,7 @@ VERSION_SECOND(TKPInterface);
 VERSION_SECOND(TKPDisplayInterface);
 VERSION_SECOND(TKPStorageInterface);
 VERSION_SECOND(TKPBluetoothInterface);
+VERSION_SECOND(TKPLogInterface);
 VERSION_SECOND(TKPMIDIInterface);
 VERSION_SECOND(TKPWiFiInterface);
 VERSION_SECOND(TKPWindowingInterface);
