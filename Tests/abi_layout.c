@@ -10,6 +10,8 @@
 #include "TKPLoader.h"
 #include "TKPLocation.h"
 #include "TKPLog.h"
+#include "TKPFiles.h"
+#include "TKPMedia.h"
 #include "TKPNetwork.h"
 #include "TKPPermissions.h"
 #include "TKPSecrets.h"
@@ -38,6 +40,11 @@ BEGINS_WITH_SIZE(TKPDisplayInterface);
 BEGINS_WITH_SIZE(TKPPixelBuffer);
 BEGINS_WITH_SIZE(TKPStorageInterface);
 BEGINS_WITH_SIZE(TKPBluetoothHandler);
+BEGINS_WITH_SIZE(TKPFilesInterface);
+BEGINS_WITH_SIZE(TKPFileDescriptor);
+BEGINS_WITH_SIZE(TKPMediaInterface);
+BEGINS_WITH_SIZE(TKPMediaFormat);
+BEGINS_WITH_SIZE(TKPMediaPacket);
 BEGINS_WITH_SIZE(TKPBluetoothServerHandler);
 BEGINS_WITH_SIZE(TKPBluetoothInterface);
 BEGINS_WITH_SIZE(TKPLogInterface);
