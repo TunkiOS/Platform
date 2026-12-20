@@ -21,8 +21,6 @@ extern "C" {
 
 #define kTKPBluetoothExtension "org.tunki.bluetooth"
 #define kTKPBluetoothVersion 1
-#define kTKPBluetoothPublishVersion 2
-#define kTKPBluetoothInstanceVersion 3
 
 typedef TKP_ENUM(int32_t, TKPBluetoothState) {
     kTKPBluetoothStateUnknown = 0,
@@ -86,7 +84,7 @@ typedef struct TKPBluetoothServerHandler {
     bool (*write)(void *context, const char *central, const char *characteristic, const uint8_t *value, size_t length);
     void (*subscriptionChanged)(void *context, const char *central, const char *characteristic, bool subscribed);
     void (*centralDisconnected)(void *context, const char *central);
-    /** Version 2: asynchronous publication completed. */
+    /** Asynchronous publication completed. */
     void (*servicesPublished)(void *context, uint64_t request, TKPStatus status);
 } TKPBluetoothServerHandler;
 
@@ -127,7 +125,7 @@ typedef struct TKPGATTClientHandler {
     void (*databaseInvalidated)(void *context, const char *device);
 } TKPGATTClientHandler;
 
-/** Instance-aware GATT client operations, available in Bluetooth interface version 3. */
+/** Instance-aware GATT client operations, available when the provider implements instance-aware GATT. */
 typedef struct TKPGATTClientInterface {
     uint32_t size;
     void (*setHandler)(const TKPGATTClientHandler *handler);
@@ -242,9 +240,9 @@ typedef struct TKPBluetoothInterface {
     void (*stopAdvertising)(void);
     /** Sends a notification or indication of a characteristic's new value to the subscribed centrals. */
     TKPStatus (*notify)(const char *characteristic, const uint8_t *value, size_t length);
-    /** Version 2: publishes services and reports readiness to the server handler. */
+    /** Publishes services and reports readiness to the server handler. */
     TKPStatus (*publishServicesAsync)(uint64_t request, const TKPGATTService *services, size_t count);
-    /** Version 3: optional instance-aware GATT client. */
+    /** Optional instance-aware GATT client and server tables. */
     const TKPGATTClientInterface *gattClient;
     const TKPGATTServerInterface *gattServer;
 } TKPBluetoothInterface;
