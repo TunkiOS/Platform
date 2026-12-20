@@ -6,6 +6,7 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends \
         ca-certificates git clang cmake ninja-build pkgconf libsdl3-dev dbus-daemon python3-dbus-next \
         libpng-dev libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libtagc0-dev \
+        xvfb x11-xserver-utils xserver-xorg-core xserver-xorg-video-dummy weston \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /src
@@ -13,4 +14,4 @@ COPY . .
 
 RUN swift build --product TunkiPlatformLinux --traits Linux
 
-CMD ["bash", "-c", "Scripts/test-linux.sh && Scripts/test-chromeos.sh && SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy swift run --traits MediaJPEG,MediaPNG,MediaTags,SDL tkp-file-catalog-tests"]
+CMD ["bash", "-c", "Scripts/test-linux.sh && Scripts/test-chromeos.sh && Scripts/test-sdl-desktop.sh && SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy swift run --traits MediaJPEG,MediaPNG,MediaTags,SDL tkp-file-catalog-tests"]
