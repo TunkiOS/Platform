@@ -91,6 +91,9 @@ int main(int argc, char **argv) {
     const TKPBluetoothInterface *bluetooth = table->extension(kTKPBluetoothExtension, 1);
 #ifdef EXPECT_BLUETOOTH
     CHECK(bluetooth && bluetooth->size == sizeof *bluetooth);
+    const TKPBluetoothInterface *gatt = table->extension(kTKPBluetoothExtension, kTKPBluetoothInstanceVersion);
+    CHECK(gatt && gatt->version == kTKPBluetoothInstanceVersion && gatt->gattClient && gatt->gattServer);
+    CHECK(!table->extension(kTKPBluetoothExtension, kTKPBluetoothInstanceVersion + 1));
     CHECK(bluetooth->connect(3, "test") == kTKPStatusUnsupported);
     const char *services[] = { "180D" };
     CHECK(bluetooth->startScan(services, 1, false) == kTKPStatusUnsupported);
