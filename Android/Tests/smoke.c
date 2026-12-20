@@ -3,6 +3,7 @@
 #include <SDL3/SDL_main.h>
 #include <android/log.h>
 #include <string.h>
+#include <stdlib.h>
 #include <sys/mman.h>
 #include <unistd.h>
 #include "TKP.h"
@@ -11,6 +12,7 @@
 #include "TKPDesktop.h"
 #include "TKPFiles.h"
 #include "TKPMedia.h"
+#include "TKPMediaLibrary.h"
 #include "TKPNetwork.h"
 #include "TKPPermissions.h"
 #include "TKPStorage.h"
@@ -18,6 +20,33 @@
 
 #define CHECK(condition) do { if (!(condition)) { __android_log_print(ANDROID_LOG_ERROR, "TKPSmoke", "FAIL line %d: %s", __LINE__, #condition); return 1; } } while (0)
 static void event(void *context, const TKPEvent *value) { (void)context; (void)value; }
+static bool file_completed, library_completed;
+static TKPAccessResult file_result, library_result;
+static void file_completion(void *context, uint64_t request, const TKPFileReply *reply) {
+    (void)context; (void)request; file_completed = true; file_result = reply->result;
+}
+static void library_completion(void *context, uint64_t request, const TKPMediaLibraryReply *reply) {
+    (void)context; (void)request; library_completed = true; library_result = reply->result;
+}
+static int catalog_test(const TKPInterface *pal) {
+    const TKPFilesInterface *files = pal->extension(kTKPFilesExtension, kTKPFilesVersion);
+    const TKPMediaLibraryInterface *library = pal->extension(kTKPMediaLibraryExtension, kTKPMediaLibraryVersion);
+    const char *storage = getenv("TKP_STORAGE_DIRECTORY");
+    CHECK(storage && files && files->start && files->perform && files->openReference && library && library->start && library->perform);
+    CHECK(files->version == 1 && library->version == 1);
+    CHECK(files->start("org.tunki.catalog-smoke", storage) == kTKPStatusSuccess);
+    CHECK(library->start("org.tunki.catalog-smoke", storage, NULL) == kTKPStatusSuccess);
+    TKPFileRequest grants = {.size=sizeof grants,.operation=kTKPFileOperationGrants};
+    CHECK(files->perform(1,&grants,file_completion,NULL)==kTKPStatusSuccess);
+    TKPMediaLibraryRequest query = {.size=sizeof query,.operation=kTKPMediaLibraryOperationCollections};
+    CHECK(library->perform(2,&query,library_completion,NULL)==kTKPStatusSuccess);
+    double deadline=pal->monotonicTime()+5;
+    while ((!file_completed || !library_completed) && pal->monotonicTime()<deadline) pal->pumpEvents(0.05);
+    CHECK(file_completed && file_result==kTKPAccessSuccess);
+    CHECK(library_completed && library_result==kTKPAccessSuccess);
+    library->stop();files->stop();
+    return 0;
+}
 static int media_test(const TKPInterface *pal, const TKPMediaInterface *media) {
     TKPMediaFormat input = {.size = sizeof input, .mime = "audio/mp4a-latm", .sampleRate = 48000, .channels = 1, .bitRate = 64000};
     TKPCodecRef codec = NULL;
@@ -88,6 +117,7 @@ int SDL_main(int argc, char **argv) {
     CHECK(pal->extension(kTKPBluetoothExtension, 2));
     CHECK(pal->extension(kTKPDesktopExtension, 1));
     CHECK(pal->extension(kTKPFilesExtension, 1));
+    CHECK(catalog_test(pal) == 0);
     CHECK(pal->extension(kTKPPermissionsExtension, 1));
     const TKPStorageInterface *storage = pal->extension(kTKPStorageExtension, 1);
     CHECK(storage && storage->set("smoke", "test", "ok", 2) == kTKPStatusSuccess);
