@@ -30,10 +30,10 @@ private func publish(_ request: UInt64, _ services: UnsafePointer<TKPGATTService
     }
     return issue("bt.publish", ["request": String(request), "services": values])
 }
-private func makeBluetoothTable(_ version: UInt32) -> UnsafePointer<TKPBluetoothInterface> {
+private func makeBluetoothTable() -> UnsafePointer<TKPBluetoothInterface> {
     var value = TKPBluetoothInterface()
-    value.size = version == 1 ? UInt32(MemoryLayout<TKPBluetoothInterface>.offset(of: \TKPBluetoothInterface.publishServicesAsync)!) : UInt32(MemoryLayout<TKPBluetoothInterface>.size)
-    value.version = version
+    value.size = UInt32(MemoryLayout<TKPBluetoothInterface>.size)
+    value.version = UInt32(kTKPBluetoothVersion)
     value.setHandler = { bluetoothHandler = copyHandler($0, TKPBluetoothHandler()) }
     value.state = {
         let result = command("bt.state")
@@ -69,11 +69,10 @@ private func makeBluetoothTable(_ version: UInt32) -> UnsafePointer<TKPBluetooth
         guard let characteristic = text(characteristic), let data = bytes(pointer, count) else { return .invalid }
         return issue("bt.notify", ["characteristic": characteristic, "data": data])
     }
-    if version >= 2 { value.publishServicesAsync = { publish($0, $1, $2) } }
+    value.publishServicesAsync = { publish($0, $1, $2) }
     return table(value)
 }
-let bluetoothTable1 = makeBluetoothTable(1)
-let bluetoothTable2 = makeBluetoothTable(2)
+let bluetoothTable = makeBluetoothTable()
 
 func dispatchBluetooth(_ event: Fields) -> Bool {
     let kind = string(event, "event"); guard kind.hasPrefix("bt.") else { return false }
