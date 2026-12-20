@@ -27,6 +27,11 @@
 #include <time.h>
 
 struct __TKPWindow {
+#ifdef TKP_SDL
+    void *native;
+    uint32_t mouse_buttons;
+    struct { uint64_t device, finger; bool active; } fingers[15];
+#endif
     char *title;
     TKPRect frame;
     bool visible;
@@ -42,7 +47,7 @@ struct __TKPWindow {
     TKPCursorShape cursor;
     char *drop_types;
     /** Pointers in contact, so focus loss can cancel them. */
-    uint32_t down[16];
+    struct { uint32_t id; TKPPointerKind kind; TKPPoint location; } down[16];
     size_t down_count;
     char *surrounding;
     struct __TKPWindow *next;
@@ -158,13 +163,20 @@ static void track_pointer(TKPWindowRef window, const TKPEvent *event) {
     if (!window) return;
     uint32_t id = event->u.pointer.pointerId;
     size_t index = 0;
-    while (index < window->down_count && window->down[index] != id) index++;
+    while (index < window->down_count && window->down[index].id != id) index++;
     bool known = index < window->down_count;
     if (event->u.pointer.phase == kTKPPointerDown) {
-        if (!known && window->down_count < 16) window->down[window->down_count++] = id;
+        if (!known && window->down_count < 16) {
+            index = window->down_count++;
+            window->down[index].id = id;
+            window->down[index].kind = event->u.pointer.kind;
+            known = true;
+        }
     } else if ((event->u.pointer.phase == kTKPPointerUp || event->u.pointer.phase == kTKPPointerCancel) && known) {
         window->down[index] = window->down[--window->down_count];
+        known = false;
     }
+    if (known) window->down[index].location = event->u.pointer.location;
 }
 
 /* Whether `candidate` is the same stream of motion as `event`, so the later replaces the earlier. */
@@ -204,7 +216,9 @@ static TKPStatus posix_post_event(const TKPEvent *given) {
         while (window->down_count) {
             TKPEvent cancel = { .size = sizeof cancel, .type = kTKPEventPointer, .timestamp = item->event.timestamp };
             cancel.u.pointer.phase = kTKPPointerCancel;
-            cancel.u.pointer.pointerId = window->down[window->down_count - 1];
+            cancel.u.pointer.pointerId = window->down[window->down_count - 1].id;
+            cancel.u.pointer.kind = window->down[window->down_count - 1].kind;
+            cancel.u.pointer.location = window->down[window->down_count - 1].location;
             queued_event *extra = make_item(&cancel, kTKPEventPointer, window);
             track_pointer(window, &cancel);
             if (extra) queue_item(extra);
@@ -315,12 +329,13 @@ static size_t posix_pump_events(double timeout) {
     TKPWatchEvents ready_events[64] = { 0 };
     struct __TKPWatch *ready_watches[64] = { 0 };
     size_t ready_count = 0;
+    bool did_poll = false;
     pthread_mutex_lock(&lock);
     for (;;) {
         double due = next_due();
         double stop = deadline;
         if (due >= 0 && (stop < 0 || due < stop)) stop = due;
-        if (queue_head || calls_head || woken || (stop >= 0 && now_seconds() >= stop)) break;
+        if (queue_head || calls_head || woken || (did_poll && stop >= 0 && now_seconds() >= stop)) break;
 
         /* Wait outside the lock on the signal pipe and every watched descriptor. */
         struct pollfd fds[65];
@@ -342,6 +357,7 @@ static size_t posix_pump_events(double timeout) {
         }
         pthread_mutex_unlock(&lock);
         int result = poll(fds, count, wait_ms);
+        did_poll = true;
         pthread_mutex_lock(&lock);
         if (result > 0) {
             if (fds[0].revents & POLLIN) drain_signal();
@@ -957,6 +973,9 @@ static TKPStatus permissions_start(const TKPPermissionsHandler *handler) {
 static void permissions_stop(void) { memset(&permissions_handler, 0, sizeof permissions_handler); }
 static TKPPermissionStatus permissions_status(TKPPermission permission) {
     switch (permission) {
+#ifdef TKP_SDL
+    case kTKPPermissionMicrophone:
+#endif
     case kTKPPermissionNotifications: case kTKPPermissionLocalNetwork: return kTKPPermissionStatusAllowed;
     default: return kTKPPermissionStatusUnsupported;
     }
@@ -1040,7 +1059,9 @@ static const TKPInterface posix_interface = {
     .extension = posix_extension,
 };
 
+#ifndef TKP_POSIX_INTERNAL
 __attribute__((visibility("default")))
 const TKPInterface *TKPGetInterface(uint32_t version) {
     return version >= kTKPVersion ? &posix_interface : NULL;
 }
+#endif

@@ -7,7 +7,7 @@ on:
 
 jobs:
   macos:
-    runs-on: macos-26
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
       - name: Use Xcode 27
@@ -62,6 +62,15 @@ jobs:
       - name: Swift tests
         run: swift run tkp-swift-tests .build/debug/libTunkiPlatformPOSIX.so
 
+  linux-pal:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Linux PAL image
+        run: docker build -t tunki-platform-linux .
+      - name: Smoke test Linux PAL
+        run: docker run --rm tunki-platform-linux
+
   cross:
     runs-on: ubuntu-24.04
     strategy:
@@ -80,7 +89,7 @@ jobs:
       - name: Build the library for the target
         run: |
           mkdir -p out
-          ${{ matrix.target }}-gcc -std=gnu11 -O2 -fPIC -fvisibility=hidden -Wall -Wextra -Iinclude -shared Posix/tkp_posix.c Posix/tkp_midi_alsa.c -o out/libTunkiPlatform.so -lpthread -ldl
+          ${{ matrix.target }}-gcc -std=gnu11 -O2 -fPIC -fvisibility=hidden -Wall -Wextra -Iinclude -shared Posix/tkp_posix.c Posix/tkp_midi_alsa.c Posix/tkp_log.c -o out/libTunkiPlatform.so -lpthread -ldl
           file out/libTunkiPlatform.so
 
   wasm:
