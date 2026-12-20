@@ -609,9 +609,11 @@ mode, position, rotation, primary, enable and hardware clone changes
 where supported by the X server. Temporary configurations return a token
 and roll back on timeout, explicit rollback or PAL shutdown if the applied
 topology still matches. Confirmation retains the current X session layout.
-RandR alone has no persistent desktop settings service. Nontrivial existing
-CRTC transforms and panning require additional compositor integration. SDL omits fields such as mirroring and connector type
-when these cannot be determined from its public API.
+RandR alone has no persistent desktop settings service. Per-output logical
+scaling is unavailable through this provider; existing nontrivial CRTC
+transforms and panning are read-only. Xwayland RandR describes the
+compositor-visible desktop and offers discovery only. SDL omits fields such
+as mirroring and connector type when its public API does not supply them.
 
 On Wayland compositors that advertise `zwlr_output_manager_v1`, enable
 the `WaylandOutputManagement` SwiftPM trait or `TKP_WLR=ON` in CMake.
@@ -630,6 +632,27 @@ method and PAL rollback deadline, and persistent requests use Mutter's
 persistent method subject to its confirmation and administrative policy.
 The PAL observes actual state through display events and periodic
 queries. Disallowed requests report policy denial.
+
+On KDE Plasma Wayland, enable `KScreenMonitorConfiguration` or CMake
+`TKP_KSCREEN=ON`. It requires Qt 6 and KF6Screen 6.3 or newer and uses the
+public KScreen API under the active KWin session. It reports and validates
+native modes, layout, scale, rotation, primary output, enable and full desktop
+mirroring where KWin permits these operations. Plasma 6.3 represents a
+mirrored desktop through matching logical output bounds; incompatible aspect
+ratios are rejected. KWin stores successful changes, so the PAL supports
+explicit persistent requests and validation. Temporary and rollback operations
+are unavailable through this API.
+
+Native ChromeOS applications can discover the displays their host exposes.
+Ash does not provide ordinary native processes a global topology configuration
+service; Crostini can use an authorized guest compositor's configuration
+interface when one is present. The PAL does not take ownership of the host's
+display hardware.
+
+Argon's current neuswc output-management implementation supports native mode
+changes, while position, scale, rotation and output disabling remain under
+compositor control. The PAL exposes its supported mode operations in Argon
+and checks the actual topology after applying changes.
 
 The direct Wayland provider for PureDarwin uses its own wl_display, wl_output,
 xdg-shell and xdg-output objects, with wl_surface render handles and wl_shm
@@ -652,8 +675,11 @@ make global display configuration transactions.
 Linux CI runs the scene tests against SDL's dummy video driver, an Xorg dummy
 server with two RandR outputs and nested Weston with two Wayland outputs. The
 tests inject SDL display connection events to exercise ID reuse and surface
-invalidation. The direct Wayland provider is tested on two nested Weston outputs as well. Hardware display connections and ChromeOS host-specific
-compositor behavior can be exercised using the same test executable.
+invalidation. The direct Wayland provider is tested on two nested Weston outputs as well.
+Native configuration fixtures additionally run two-output Sway, headless
+Mutter (including administrative policy denial), and virtual KWin with an
+isolated persistent configuration. Hardware display connections and ChromeOS
+host-specific compositor behavior can be exercised using the same test executable.
 
 ## The C contract's rules
 
