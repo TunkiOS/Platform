@@ -28,3 +28,6 @@ done
 swift build --product TunkiPlatformDarwin --traits Darwin
 bin=$(swift build --show-bin-path --traits Darwin)
 SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy .build/darwin-tests/full "$bin/libTunkiPlatformDarwin.dylib"
+
+# Exercise the platform-independent SQLite file catalog on the Darwin host.
+swift run --traits MediaLibrary tkp-file-catalog-tests
