@@ -817,7 +817,11 @@ static monitor_task *monitor_tasks;
 static TKPStatus configure_monitor(uint64_t id, const TKPMonitorRequest *r, TKPMonitorCompletion complete,
                                    void *context) {
     if (!running || !r || r->size < sizeof *r || !complete || (unsigned)r->operation > kTKPMonitorOperationRollback ||
-        (r->configurationCount && !r->configurations))
+        (r->configurationCount && !r->configurations) || !isfinite(r->confirmationDuration) ||
+        r->confirmationDuration < 0)
+        return kTKPStatusInvalid;
+    bool terminal = r->operation == kTKPMonitorOperationConfirm || r->operation == kTKPMonitorOperationRollback;
+    if (terminal ? (!r->transaction || r->configurationCount) : r->transaction != 0)
         return kTKPStatusInvalid;
     for (monitor_task *t = monitor_tasks; t; t = t->next)
         if (t->id == id)
@@ -829,8 +833,17 @@ static TKPStatus configure_monitor(uint64_t id, const TKPMonitorRequest *r, TKPM
                              kTKPMonitorCapabilityConfigureMirror;
     for (size_t i = 0; i < r->configurationCount; i++) {
         const TKPMonitorConfiguration *c = &r->configurations[i];
-        if (c->size < sizeof *c || !c->changes || (c->changes & ~changes))
+        if (c->size < sizeof *c || !c->monitor || !c->changes || (c->changes & ~changes) ||
+            ((c->changes & kTKPMonitorCapabilityConfigurePosition) &&
+             (!isfinite(c->position.x) || !isfinite(c->position.y))) ||
+            ((c->changes & kTKPMonitorCapabilityConfigureScale) && (!isfinite(c->scale) || c->scale <= 0)) ||
+            ((c->changes & kTKPMonitorCapabilityConfigureRotation) && (unsigned)c->rotation > kTKPMonitorRotationFlipped270) ||
+            ((c->changes & kTKPMonitorCapabilityConfigureMirror) && c->monitor == c->mirrorSource))
             return kTKPStatusInvalid;
+        for (size_t j = 0; j < i; ++j)
+            if (r->configurations[j].monitor == c->monitor) return kTKPStatusInvalid;
+        if ((c->changes & kTKPMonitorCapabilityConfigureMirror) && c->mirrorSource && !find_monitor(c->mirrorSource))
+            stale = true;
         android_monitor *m = find_monitor(c->monitor);
         if (!m)
             stale = true;
