@@ -41,6 +41,7 @@ let package = Package(
         .trait(name: "MediaPNG", description: "PNG thumbnail decoding through libpng", enabledTraits: ["MediaLibrary"]),
         .trait(name: "MediaFFmpeg", description: "Audio/video metadata and thumbnails through FFmpeg", enabledTraits: ["MediaLibrary"]),
         .trait(name: "MediaTags", description: "Native audio tag editing through TagLib", enabledTraits: ["MediaFFmpeg"]),
+        .trait(name: "ChromeOSCrostini", description: "ChromeOS guest file broker", enabledTraits: ["ChromeOS"]),
         .trait(name: "LinuxCore", description: "Linux headless core and POSIX services"),
         .trait(name: "SDL", description: "Shared native windows, display, audio and input via SDL3"),
         .trait(name: "DBus", description: "Linux-derived platform services via Swift DBus", enabledTraits: ["LinuxCore"]),
