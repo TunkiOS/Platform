@@ -81,7 +81,8 @@ QString kwinOwner() {
 }
 
 bool initializeQt() {
-    if (qEnvironmentVariable("XDG_SESSION_TYPE") == QStringLiteral("x11")) return false;
+    if (qEnvironmentVariable("XDG_SESSION_TYPE") == QStringLiteral("x11"))
+        return false;
     if (QCoreApplication::instance()) {
         auto *application = qobject_cast<QGuiApplication *>(QCoreApplication::instance());
         return application && application->thread() == QThread::currentThread() &&
@@ -269,17 +270,33 @@ TKPMonitorID outputIdentifier(int output) {
     return 0;
 }
 
-// Plasma 6.3 represents mirrored desktops as overlapping logical output
-// rectangles. Later versions also supply an explicit replication source.
+// Plasma 6.3 mirrors a desktop through overlapping logical output rectangles.
+// Different aspect ratios show a centered subset of the source desktop.
+// Later versions also supply an explicit replication source.
+bool replicationGeometry(const QRect &source, const QRect &destination) {
+    if (!source.isValid() || !destination.isValid() || !source.contains(destination))
+        return false;
+    return std::abs(source.center().x() - destination.center().x()) <= 1 &&
+           std::abs(source.center().y() - destination.center().y()) <= 1;
+}
+
 int replicationSource(const ConfigPtr &config, const OutputPtr &output) {
     if (output->replicationSource())
         return output->replicationSource();
     if (!output->isEnabled())
         return 0;
     int source = output->id();
+    const QRect bounds = output->geometry();
+    int64_t area = int64_t(bounds.width()) * bounds.height();
     for (const auto &candidate : config->connectedOutputs()) {
-        if (candidate->isEnabled() && candidate->geometry() == output->geometry())
-            source = std::min(source, candidate->id());
+        const QRect geometry = candidate->geometry();
+        if (!candidate->isEnabled() || !replicationGeometry(geometry, bounds))
+            continue;
+        int64_t candidateArea = int64_t(geometry.width()) * geometry.height();
+        if (candidateArea > area || (candidateArea == area && candidate->id() < source)) {
+            source = candidate->id();
+            area = candidateArea;
+        }
     }
     return source == output->id() ? 0 : source;
 }
@@ -465,28 +482,30 @@ TKPMonitorResult configure(const TKPMonitorRequest *request, uint64_t *transacti
         const auto destinationMode = output->currentMode();
         if (!sourceMode || !destinationMode)
             return kTKPMonitorResultInvalid;
-        // A complete mirror requires equal logical bounds. Refuse cropped
-        // overlap when the selected modes have incompatible aspect ratios.
         const QSize sourceSize = source->geometry().size();
-        if (sourceSize.isEmpty())
+        QSize destinationPixels = destinationMode->size();
+        if (!output->isHorizontal())
+            destinationPixels.transpose();
+        if (sourceSize.isEmpty() || destinationPixels.isEmpty())
             return kTKPMonitorResultInvalid;
-        const QSize destinationSize = output->geometry().size();
-        if (destinationSize.isEmpty())
-            return kTKPMonitorResultInvalid;
-        const double widthRatio = double(destinationSize.width()) / sourceSize.width();
-        const double heightRatio = double(destinationSize.height()) / sourceSize.height();
-        if (std::abs(widthRatio - heightRatio) > 0.001)
-            return kTKPMonitorResultUnsupported;
-        const double scale = output->scale() * widthRatio;
-        if ((change.changes & kTKPMonitorCapabilityConfigureScale) && std::abs(change.scale - scale) > 0.001)
-            return kTKPMonitorResultInvalid;
-        if ((change.changes & kTKPMonitorCapabilityConfigurePosition) && output->pos() != source->pos())
+        // Match the source's logical desktop where the aspect ratios agree.
+        // Otherwise scale and center the destination to share its native
+        // viewport without introducing a second independent desktop region.
+        const double minimumScale = std::max(double(destinationPixels.width()) / sourceSize.width(),
+                                             double(destinationPixels.height()) / sourceSize.height());
+        const double scale = std::ceil(minimumScale * 120) / 120;
+        if ((change.changes & kTKPMonitorCapabilityConfigureScale) && std::abs(change.scale - scale) > 1.0 / 120)
             return kTKPMonitorResultInvalid;
         output->setScale(scale);
         output->setExplicitLogicalSize(desired->logicalSizeForOutput(*output));
-        output->setPos(source->pos());
+        const QSize logical = output->geometry().size();
+        const QPoint position = source->pos() + QPoint((sourceSize.width() - logical.width()) / 2,
+                                                       (sourceSize.height() - logical.height()) / 2);
+        if ((change.changes & kTKPMonitorCapabilityConfigurePosition) && output->pos() != position)
+            return kTKPMonitorResultInvalid;
+        output->setPos(position);
         output->setReplicationSource(source->id());
-        if (output->geometry() != source->geometry())
+        if (!replicationGeometry(source->geometry(), output->geometry()))
             return kTKPMonitorResultUnsupported;
     }
     if (primary && !primary->isEnabled())
@@ -543,7 +562,7 @@ TKPMonitorResult configure(const TKPMonitorRequest *request, uint64_t *transacti
             return kTKPMonitorResultFailed;
         if (target->replicationSource()) {
             const auto source = currentConfig->output(target->replicationSource());
-            if (!source || source->geometry() != actual->geometry())
+            if (!source || !replicationGeometry(source->geometry(), actual->geometry()))
                 return kTKPMonitorResultFailed;
         }
     }
