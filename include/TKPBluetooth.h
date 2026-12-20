@@ -216,6 +216,25 @@ typedef struct TKPGATTServerInterface {
     TKPStatus (*canNotify)(const char *const *centrals, size_t count, TKPGATTAttributeID characteristic, size_t length);
 } TKPGATTServerInterface;
 
+/** LE credit-based L2CAP channels as connected local byte streams. */
+typedef struct TKPL2CAPHandler {
+    uint32_t size;
+    void *context;
+    void (*published)(void *context, uint64_t request, uint16_t psm, TKPStatus status);
+    void (*unpublished)(void *context, uint64_t request, uint16_t psm, TKPStatus status);
+    /** A successful callback transfers ownership of fd to the caller.
+     * Incoming channels have request zero. Closing fd closes the LE channel. */
+    void (*opened)(void *context, uint64_t request, const char *device, uint16_t psm, int fd, TKPStatus status);
+} TKPL2CAPHandler;
+
+typedef struct TKPL2CAPInterface {
+    uint32_t size;
+    void (*setHandler)(const TKPL2CAPHandler *handler);
+    TKPStatus (*publish)(uint64_t request, bool encryptionRequired);
+    TKPStatus (*unpublish)(uint64_t request, uint16_t psm);
+    TKPStatus (*open)(uint64_t request, const char *device, uint16_t psm);
+} TKPL2CAPInterface;
+
 typedef struct TKPBluetoothInterface {
     uint32_t size;
     uint32_t version;
@@ -254,6 +273,8 @@ typedef struct TKPBluetoothInterface {
     /** Optional instance-aware GATT client and server tables. */
     const TKPGATTClientInterface *gattClient;
     const TKPGATTServerInterface *gattServer;
+    /** Optional LE credit-based L2CAP stream operations. */
+    const TKPL2CAPInterface *l2cap;
 } TKPBluetoothInterface;
 
 #ifdef __cplusplus
