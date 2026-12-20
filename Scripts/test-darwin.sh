@@ -9,7 +9,7 @@ cc=${CC:-cc}
 .build/darwin-tests/bluetooth
 .build/darwin-tests/wifi
 "$cc" -Wall -Wextra -Werror -Iinclude Loader/tkp_loader.c Tests/darwin_tests.c -o .build/darwin-tests/core
-"$cc" -Wall -Wextra -Werror -Iinclude -DEXPECT_WIFI -DEXPECT_BLUETOOTH -DEXPECT_DESKTOP -DEXPECT_SECRETS -DEXPECT_SDL \
+"$cc" -Wall -Wextra -Werror -Iinclude -DEXPECT_WIFI -DEXPECT_BLUETOOTH -DEXPECT_DESKTOP -DEXPECT_SECRETS -DEXPECT_SDL -DEXPECT_FILES -DEXPECT_MEDIA \
     Loader/tkp_loader.c Tests/darwin_tests.c -o .build/darwin-tests/full
 swift build --product TunkiPlatformDarwin --disable-default-traits
 bin=$(swift build --show-bin-path --disable-default-traits)
