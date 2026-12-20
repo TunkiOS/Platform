@@ -1,5 +1,8 @@
 import CTKP
 import TKPLinuxCore
+#if KScreenMonitorConfiguration && os(Linux)
+import TKPKScreen
+#endif
 #if MutterDisplayConfig
 import TKPLinuxDBus
 #endif
@@ -13,6 +16,9 @@ public func chromeOSGetInterface(_ version: UInt32) -> UnsafePointer<TKPInterfac
     #endif
     #if MutterDisplayConfig
     if let core = TKPChromeOSGetInterface(version) { installMutterMonitorProvider(core) }
+    #endif
+    #if KScreenMonitorConfiguration && os(Linux)
+    TKPKScreenInstall()
     #endif
     return TKPChromeOSGetInterface(version)
     #else
