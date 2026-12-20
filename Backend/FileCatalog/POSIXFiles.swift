@@ -203,10 +203,16 @@ func mimeType(_ path: String) -> String? {
 func fileInfo(_ grant: Grant, path: String, info: stat) throws -> FileItem {
     guard isDirectory(info) || isRegular(info) else { throw AccessFailure(.unsupported) }
     var capabilities: TKPFileCapabilities = []
-    if grant.access.contains(.read) { capabilities.insert(.open); if isDirectory(info) { capabilities.insert(.list) } }
+    if grant.access.contains(.read) {
+        capabilities.formUnion([.open, .copy, .materialize])
+        if isDirectory(info) { capabilities.insert(.list); capabilities.remove(.open) }
+    }
     if grant.access.contains(.write) {
-        capabilities.formUnion([.rename, .delete, .move, .copy])
-        if isDirectory(info) { capabilities.insert(.create) }
+        if path != grant.anchor {
+            capabilities.formUnion([.delete, .move])
+            if grant.directory { capabilities.insert(.rename) }
+        }
+        if isDirectory(info) { capabilities.insert(.create) } else { capabilities.insert(.open) }
     }
     if grant.access.contains(.persistable) { capabilities.insert(.persist) }
     return FileItem(reference: grant.reference(path), identifier: "\(info.st_dev):\(info.st_ino)",
