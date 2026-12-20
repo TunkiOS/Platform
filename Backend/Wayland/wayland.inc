@@ -587,7 +587,7 @@ static void topology_update(void) {
         return;
     for (TKPSceneRef s = scenes; s; s = s->next)
         if (scene_known(s) && s->role == kTKPSceneRolePresentation && s->state != kTKPSceneStateDetached &&
-            s->presentation_target && !monitor_known(s->presentation_target)) {
+            s->presentation_target && !monitor_available(s->presentation_target)) {
             s->actual = 0;
             s->state = kTKPSceneStateDetached;
             for (TKPWindowRef w = windows; w; w = w->next)
@@ -600,6 +600,22 @@ static void topology_update(void) {
             update_display(host_window(w));
     post(kTKPEventDisplaysChanged, NULL, NULL, NULL);
 }
+
+#ifdef TKP_WLR
+static void wlr_publish(void) {
+    /* The output manager and windowing connections are independent. The
+     * configuration result is already authoritative; read pending wl_output
+     * events before reconciling native surfaces. */
+    if (wayland_display) {
+        if (wl_display_dispatch_pending(wayland_display) < 0) wayland_failed = true;
+    }
+    outputs_dirty = true;
+    topology_update();
+}
+static TKPMonitorResult desktop_monitor_configure(const TKPMonitorRequest *configuration, uint64_t *transaction) {
+    return wlr_configure(configuration, transaction);
+}
+#endif
 
 static TKPModifierFlags modifiers(void) {
     if (!key_state)
@@ -1047,6 +1063,9 @@ static TKPStatus wayland_initialize(const TKPHost *given) {
     }
     TKPStatus result = posix_initialize(given);
     if (result != kTKPStatusSuccess) {
+#ifdef TKP_WLR
+        wlr_shutdown();
+#endif
         disconnect_wayland();
         return result;
     }
@@ -1059,6 +1078,9 @@ static void wayland_shutdown(void) {
         return;
     for (TKPWindowRef w = windows; w; w = w->next)
         detach_window(w);
+#ifdef TKP_WLR
+    wlr_shutdown();
+#endif
     disconnect_wayland();
     posix_shutdown();
     free(wayland_application_id);
@@ -1069,6 +1091,10 @@ static size_t wayland_pump(double timeout) {
         return 0;
     double deadline = timeout < 0 ? -1 : now_seconds() + timeout;
     do {
+#ifdef TKP_WLR
+        if (wlr_display && !wlr_dispatch(now_seconds())) wlr_disconnect();
+        if (wlr_dirty) wlr_publish();
+#endif
         if (wayland_display && !wayland_failed) {
             if (wl_display_dispatch_pending(wayland_display) < 0)
                 wayland_failed = true;
@@ -1078,6 +1104,9 @@ static size_t wayland_pump(double timeout) {
         if (wayland_failed) {
             for (TKPWindowRef w = windows; w; w = w->next)
                 detach_window(w);
+#ifdef TKP_WLR
+            wlr_shutdown();
+#endif
             disconnect_wayland();
             topology_update();
         }
