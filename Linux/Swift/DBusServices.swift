@@ -1,39 +1,9 @@
 #if DBus
 import DBus
-import Dispatch
 import Foundation
 import CTKP
 import TKPLinuxCore
-
-// D-Bus works on Swift's asynchronous executor. The PAL's query methods are
-// synchronous, so bridge replies on a worker with a bounded wait. No host
-// callback or borrowed C pointer is used by the worker.
-private final class Reply<Value>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var value: Value?
-    func set(_ value: Value?) { lock.lock(); self.value = value; lock.unlock() }
-    func get() -> Value? { lock.lock(); defer { lock.unlock() }; return value }
-}
-
-private func query<Value: Sendable>(
-    _ bus: DBusBusType, _ operation: @escaping @Sendable (DBusConnection) async throws -> Value
-) -> Value? {
-    let result = Reply<Value>()
-    let done = DispatchSemaphore(value: 0)
-    let task = Task.detached {
-        do {
-            let connection = try await DBusConnection.connect(to: bus)
-            do {
-                try Task.checkCancellation()
-                result.set(try await operation(connection))
-            } catch { result.set(nil) }
-            await connection.close()
-        } catch { result.set(nil) }
-        done.signal()
-    }
-    guard done.wait(timeout: .now() + 3) == .success else { task.cancel(); return nil }
-    return result.get()
-}
+import TKPLinuxDBus
 
 private typealias Argument = DBusMessageArgument
 
@@ -241,7 +211,7 @@ private let desktopTable: UnsafePointer<TKPDesktopInterface> = {
 private let wifiTable: UnsafePointer<TKPWiFiInterface> = {
     let table = UnsafeMutablePointer<TKPWiFiInterface>.allocate(capacity: 1)
     var value = TKPWiFiInterface()
-    value.size = UInt32(MemoryLayout<TKPWiFiInterface>.size)
+    value.size = UInt32(MemoryLayout<TKPWiFiInterface>.offset(of: \TKPWiFiInterface.joinWithMode)!)
     value.version = UInt32(kTKPWiFiVersion)
     value.interfaceNames = { interfaceNames($0) }
     value.hardwareAddress = { hardwareAddress($0) }
@@ -252,6 +222,14 @@ private let wifiTable: UnsafePointer<TKPWiFiInterface> = {
     return UnsafePointer(table)
 }()
 
-private let installed: Void = TKPLinuxSetDBusExtensions(desktopTable, wifiTable)
+private let installed: Void = {
+    var extensions = TKPLinuxExtensions()
+    extensions.desktop = desktopTable
+    extensions.wifi = wifiTable
+    extensions.bluetooth = installBluetooth(TKPLinuxGetInterface(UInt32(kTKPVersion))!, preferFloss: false)
+    extensions.bluetoothPublish = bluetoothPublishTable
+    extensions.shutdown = { shutdownBluetooth() }
+    TKPLinuxSetExtensions(&extensions)
+}()
 func installDBusExtensions() { _ = installed }
 #endif
