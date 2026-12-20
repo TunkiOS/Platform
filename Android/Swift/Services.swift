@@ -166,7 +166,7 @@ private func extensionTable(_ name: UnsafePointer<CChar>?, _ version: UInt32) ->
     case kTKPWiFiExtension: return UnsafeRawPointer(version >= 2 ? wifiTable2 : wifiTable1)
     #endif
     #if AndroidBluetooth
-    case kTKPBluetoothExtension: return UnsafeRawPointer(version >= 2 ? bluetoothTable2 : bluetoothTable1)
+    case kTKPBluetoothExtension: return version == UInt32(kTKPBluetoothVersion) ? UnsafeRawPointer(bluetoothTable) : nil
     #endif
     default:
         #if AndroidServices
