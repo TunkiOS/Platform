@@ -28,6 +28,15 @@ static double sdl_coordinate_scale(SDL_Window *window) {
 #endif
 }
 
+#ifdef TKP_DESKTOP_SDL
+static void desktop_topology_changed(SDL_DisplayID removed);
+static void desktop_sync_window(TKPWindowRef window);
+static void desktop_notify_window(TKPWindowRef window);
+static void desktop_detach_window(TKPWindowRef window);
+static void desktop_reconcile_scene(TKPSceneRef scene);
+static bool desktop_presentation(TKPWindowRef window);
+#endif
+
 static TKPWindowRef tkp_window(SDL_WindowID id) {
     SDL_Window *native = SDL_GetWindowFromID(id);
     return native ? SDL_GetPointerProperty(SDL_GetWindowProperties(native), "tkp.window", NULL) : NULL;
@@ -52,10 +61,17 @@ static size_t sdl_events(void) {
     while (SDL_PollEvent(&input)) {
         TKPEvent event = { .size = sizeof event, .timestamp = now_seconds(), .modifiers = sdl_modifiers(SDL_GetModState()) };
         if (input.type >= SDL_EVENT_DISPLAY_FIRST && input.type <= SDL_EVENT_DISPLAY_LAST) {
+#ifdef TKP_DESKTOP_SDL
+            desktop_topology_changed(input.type == SDL_EVENT_DISPLAY_REMOVED ? input.display.displayID : 0);
+#endif
             event.type = kTKPEventDisplaysChanged;
         } else if (input.type >= SDL_EVENT_WINDOW_FIRST && input.type <= SDL_EVENT_WINDOW_LAST) {
             event.window = tkp_window(input.window.windowID);
             if (!event.window) continue;
+#ifdef TKP_DESKTOP_SDL
+            desktop_sync_window(event.window);
+            if (!native_window(event.window)) continue;
+#endif
             switch (input.type) {
             case SDL_EVENT_WINDOW_CLOSE_REQUESTED: event.type = kTKPEventWindowCloseRequested; break;
             case SDL_EVENT_WINDOW_EXPOSED: event.type = kTKPEventWindowRedraw; break;
@@ -206,6 +222,11 @@ static size_t sdl_events(void) {
             default: continue;
             }
         }
+#ifdef TKP_DESKTOP_SDL
+        if (event.window && desktop_presentation(event.window) &&
+            (event.type == kTKPEventKey || event.type == kTKPEventText || event.type == kTKPEventTextComposition ||
+             event.type == kTKPEventPointer || event.type == kTKPEventPointerDelta || event.type == kTKPEventScroll)) continue;
+#endif
         if (event.type == kTKPEventWindowFocus && !event.u.focus.focused) {
             event.window->mouse_buttons = 0;
             memset(event.window->fingers, 0, sizeof event.window->fingers);
@@ -241,7 +262,11 @@ static void sdl_shutdown(void) {
     input_stop();
     while (audio_streams) audio_destroy(audio_streams);
     if (audio_initialized) { SDL_QuitSubSystem(SDL_INIT_AUDIO); audio_initialized = false; }
+#ifdef TKP_DESKTOP_SDL
+    for (TKPWindowRef window = windows; window; window = window->next) desktop_detach_window(window);
+#else
     for (TKPWindowRef window = windows; window; window = window->next) SDL_DestroyWindow(native_window(window));
+#endif
     if (sdl_cursor) { SDL_SetCursor(NULL); SDL_DestroyCursor(sdl_cursor); sdl_cursor = NULL; }
     posix_shutdown();
     SDL_QuitSubSystem(SDL_INIT_VIDEO);
@@ -287,8 +312,22 @@ static bool valid_size(TKPSize size) {
     return size.width >= 1 && size.width <= INT_MAX && size.height >= 1 && size.height <= INT_MAX;
 }
 
+#ifdef TKP_DESKTOP_SDL
+#include "sdl_scenes.inc"
+#endif
+
 static TKPStatus sdl_window_create(const TKPWindowConfig *config, TKPWindowRef *out) {
     if (!config || config->size < sizeof *config || !out || !valid_size(config->frame.size) || !valid_origin(config->frame.origin)) return kTKPStatusInvalid;
+#ifdef TKP_DESKTOP_SDL
+    if (!started) return kTKPStatusUnavailable;
+    TKPWindowRef window;
+    TKPStatus status = posix_window_create(config, &window);
+    if (status != kTKPStatusSuccess) return status;
+    status = desktop_create_native(window, 0);
+    if (status != kTKPStatusSuccess) { posix_window_destroy(window); return status; }
+    *out = window;
+    return kTKPStatusSuccess;
+#else
     double scale = sdl_coordinate_scale(NULL);
     TKPSize nativeSize = {config->frame.size.width * scale, config->frame.size.height * scale};
     TKPPoint nativeOrigin = {config->frame.origin.x * scale, config->frame.origin.y * scale};
@@ -308,14 +347,29 @@ static TKPStatus sdl_window_create(const TKPWindowConfig *config, TKPWindowRef *
     SDL_SetWindowPosition(native, (int)nativeOrigin.x, (int)nativeOrigin.y);
     *out = window;
     return kTKPStatusSuccess;
+#endif
 }
 
 static void sdl_window_destroy(TKPWindowRef window) {
+#ifdef TKP_DESKTOP_SDL
+    desktop_window_destroy(window, false);
+#else
     SDL_DestroyWindow(native_window(window));
     posix_window_destroy(window);
+#endif
 }
-static void sdl_window_title(TKPWindowRef window, const char *title) { SDL_SetWindowTitle(native_window(window), title ? title : ""); }
+static void sdl_window_title(TKPWindowRef window, const char *title) {
+#ifdef TKP_DESKTOP_SDL
+    if (!window_known(window)) return;
+    posix_window_set_title(window, title);
+#endif
+    if (native_window(window)) SDL_SetWindowTitle(native_window(window), title ? title : "");
+}
 static TKPRect sdl_window_frame(TKPWindowRef window) {
+#ifdef TKP_DESKTOP_SDL
+    if (!window_known(window)) return (TKPRect){0};
+    if (!native_window(window)) return window->frame;
+#endif
     int x = 0, y = 0, w = 0, h = 0;
     SDL_GetWindowPosition(native_window(window), &x, &y);
     SDL_GetWindowSize(native_window(window), &w, &h);
@@ -323,6 +377,11 @@ static TKPRect sdl_window_frame(TKPWindowRef window) {
     return (TKPRect){ { x / scale, y / scale }, { w / scale, h / scale } };
 }
 static void sdl_window_set_frame(TKPWindowRef window, TKPRect frame) {
+#ifdef TKP_DESKTOP_SDL
+    if (!window_known(window) || !valid_origin(frame.origin) || !valid_size(frame.size)) return;
+    window->frame = frame;
+    if (!native_window(window)) return;
+#endif
     double scale = sdl_coordinate_scale(native_window(window));
     frame.origin.x *= scale; frame.origin.y *= scale;
     frame.size.width *= scale; frame.size.height *= scale;
@@ -330,27 +389,55 @@ static void sdl_window_set_frame(TKPWindowRef window, TKPRect frame) {
     if (valid_size(frame.size)) SDL_SetWindowSize(native_window(window), (int)frame.size.width, (int)frame.size.height);
 }
 static void sdl_window_visible(TKPWindowRef window, bool visible) {
+#ifdef TKP_DESKTOP_SDL
+    if (!window_known(window)) return;
+    window->visible = visible;
+    if (!native_window(window)) return;
+#endif
     if (visible) SDL_ShowWindow(native_window(window)); else SDL_HideWindow(native_window(window));
 }
 static void *sdl_window_surface(TKPWindowRef window, TKPSurfaceKind *kind) {
+#ifdef TKP_DESKTOP_SDL
+    if (!window_known(window) || window->surface_state != kTKPSurfaceStateReady) {
+        if (kind) *kind = kTKPSurfaceNone;
+        return NULL;
+    }
+#endif
     if (kind) *kind = window ? kTKPSurfaceSDL : kTKPSurfaceNone;
     return native_window(window);
 }
 static size_t sdl_display_count(void) {
+#ifdef TKP_DESKTOP_SDL
+    return sdl_monitor_count;
+#else
     int count = 0;
     SDL_DisplayID *displays = SDL_GetDisplays(&count);
     SDL_free(displays);
     return count > 0 ? (size_t)count : 0;
+#endif
 }
 static SDL_DisplayID sdl_display_id(size_t index) {
+#ifdef TKP_DESKTOP_SDL
+    return index < sdl_monitor_count ? sdl_monitors[index].native : 0;
+#else
     int count = 0;
     SDL_DisplayID *displays = SDL_GetDisplays(&count);
     SDL_DisplayID id = displays && index < (size_t)count ? displays[index] : 0;
     SDL_free(displays);
     return id;
+#endif
 }
 static TKPStatus sdl_display_info(size_t index, TKPDisplayInfo *info) {
     if (!info || info->size < sizeof *info) return kTKPStatusInvalid;
+#ifdef TKP_DESKTOP_SDL
+    if (index >= sdl_monitor_count) return kTKPStatusUnavailable;
+    TKPMonitorInfo *monitor = &sdl_monitors[index].info;
+    if (!(monitor->fields & kTKPMonitorFieldBounds)) return kTKPStatusUnavailable;
+    info->frame = monitor->bounds;
+    info->scale = monitor->scale > 0 ? monitor->scale : 1;
+    info->refreshRate = monitor->refreshRate > 0 ? monitor->refreshRate : 60;
+    return kTKPStatusSuccess;
+#else
     SDL_DisplayID id = sdl_display_id(index);
     SDL_Rect bounds;
     if (!id || !SDL_GetDisplayBounds(id, &bounds)) return kTKPStatusUnavailable;
@@ -364,6 +451,7 @@ static TKPStatus sdl_display_info(size_t index, TKPDisplayInfo *info) {
 #endif
     info->refreshRate = mode && mode->refresh_rate > 0 ? mode->refresh_rate : 60;
     return kTKPStatusSuccess;
+#endif
 }
 static char *sdl_clipboard_copy(void) {
     char *text = SDL_GetClipboardText();
@@ -377,10 +465,11 @@ static TKPStatus sdl_clipboard_set(const char *text) {
 }
 static void sdl_text_purpose(TKPWindowRef window, TKPTextInputPurpose purpose);
 static void sdl_text_begin(TKPWindowRef window) {
+    if (!native_window(window)) return;
     SDL_StartTextInput(native_window(window));
     sdl_text_purpose(window, window->purpose);
 }
-static void sdl_text_end(TKPWindowRef window) { SDL_StopTextInput(native_window(window)); }
+static void sdl_text_end(TKPWindowRef window) { if (native_window(window)) SDL_StopTextInput(native_window(window)); }
 static void sdl_text_caret(TKPWindowRef window, TKPRect caret) {
     double scale = sdl_coordinate_scale(native_window(window));
     caret.origin.x *= scale; caret.origin.y *= scale;
@@ -390,7 +479,7 @@ static void sdl_text_caret(TKPWindowRef window, TKPRect caret) {
 }
 static void sdl_text_purpose(TKPWindowRef window, TKPTextInputPurpose purpose) {
     window->purpose = purpose;
-    if (!SDL_TextInputActive(native_window(window))) return;
+    if (!native_window(window) || !SDL_TextInputActive(native_window(window))) return;
     SDL_TextInputType type = SDL_TEXTINPUT_TYPE_TEXT;
     if (purpose == kTKPTextInputNumber || purpose == kTKPTextInputPhone) type = SDL_TEXTINPUT_TYPE_NUMBER;
     if (purpose == kTKPTextInputEmail) type = SDL_TEXTINPUT_TYPE_TEXT_EMAIL;
@@ -405,24 +494,42 @@ static void sdl_text_purpose(TKPWindowRef window, TKPTextInputPurpose purpose) {
 }
 
 static TKPStatus sdl_link_create(size_t display, void (*callback)(void *, double, double), void *context, TKPDisplayLinkRef *out) {
+#ifdef TKP_DESKTOP_SDL
+    if (display >= sdl_monitor_count) return kTKPStatusInvalid;
+    return display_link_create_for_monitor(sdl_monitors[display].info.identifier, callback, context, out);
+#else
     TKPDisplayInfo info = { .size = sizeof info };
     TKPStatus status = sdl_display_info(display, &info);
     if (status != kTKPStatusSuccess) return status;
     status = display_link_create(0, callback, context, out);
     if (status == kTKPStatusSuccess) (*out)->duration = 1.0 / info.refreshRate;
     return status;
+#endif
 }
 static TKPStatus sdl_present(TKPWindowRef window, const TKPPixelBuffer *buffer) {
     if (!window || !buffer || buffer->size < sizeof *buffer || !buffer->pixels || !buffer->width || !buffer->height ||
         buffer->width > INT_MAX / 4 || buffer->height > INT_MAX || buffer->stride > INT_MAX || buffer->stride < buffer->width * 4 ||
         (buffer->format != kTKPPixelBgra8 && buffer->format != kTKPPixelRgba8)) return kTKPStatusInvalid;
+#ifdef TKP_DESKTOP_SDL
+    if (!window_known(window) || !window->ready) return kTKPStatusUnavailable;
+#endif
     SDL_Surface *source = SDL_CreateSurfaceFrom((int)buffer->width, (int)buffer->height,
         buffer->format == kTKPPixelBgra8 ? SDL_PIXELFORMAT_BGRA32 : SDL_PIXELFORMAT_RGBA32, (void *)buffer->pixels, (int)buffer->stride);
     if (!source) return kTKPStatusUnavailable;
     SDL_SetSurfaceBlendMode(source, SDL_BLENDMODE_NONE);
+#ifdef TKP_DESKTOP_SDL
+    bool first_surface = !SDL_WindowHasSurface(native_window(window));
+    if (first_surface) desktop_invalidate_surface(window);
+#endif
     SDL_Surface *destination = SDL_GetWindowSurface(native_window(window));
     bool shown = destination && SDL_BlitSurfaceScaled(source, NULL, destination, NULL, SDL_SCALEMODE_LINEAR) && SDL_UpdateWindowSurface(native_window(window));
     SDL_DestroySurface(source);
+#ifdef TKP_DESKTOP_SDL
+    if (first_surface) {
+        window->placement_retry = false;
+        desktop_sync_window(window);
+    }
+#endif
     return shown ? kTKPStatusSuccess : kTKPStatusUnavailable;
 }
 static const TKPDisplayInterface sdl_display = {
@@ -430,17 +537,39 @@ static const TKPDisplayInterface sdl_display = {
     .linkCreate = sdl_link_create, .linkStart = display_link_start, .linkStop = display_link_stop,
     .linkDestroy = display_link_destroy, .linkFrameDuration = display_link_frame_duration,
     .present = sdl_present, .presentSurface = display_present_surface,
+#ifdef TKP_DESKTOP_SDL
+    .linkCreateForMonitor = display_link_create_for_monitor,
+    .linkTimingQuality = display_link_timing_quality, .linkIsValid = display_link_is_valid,
+#endif
 };
 
 static TKPStatus sdl_state(TKPWindowRef window, TKPWindowState state, int32_t display) {
+#ifdef TKP_DESKTOP_SDL
+    if (!window_known(window)) return kTKPStatusInvalid;
+    if (!window->ready) return kTKPStatusUnavailable;
+    if (desktop_presentation(window) && display >= 0 &&
+        ((size_t)display >= sdl_monitor_count || sdl_monitors[display].info.identifier != window->scene->presentation_target))
+        return kTKPStatusUnsupported;
+#endif
     SDL_Window *native = native_window(window);
     if (!native || display < -1) return kTKPStatusInvalid;
+#ifdef TKP_DESKTOP_SDL
+    if ((unsigned)state > kTKPWindowStateFullscreen) return kTKPStatusInvalid;
+    if (state == kTKPWindowStateFullscreen && display >= 0 && (size_t)display >= sdl_monitor_count) return kTKPStatusInvalid;
+    bool fullscreen = (SDL_GetWindowFlags(native) & SDL_WINDOW_FULLSCREEN) != 0;
+    if (fullscreen || state == kTKPWindowStateFullscreen) desktop_invalidate_surface(window);
+#endif
     if (state == kTKPWindowStateFullscreen && display >= 0) {
         SDL_DisplayID id = sdl_display_id((size_t)display);
         if (!id) return kTKPStatusInvalid;
         SDL_SetWindowPosition(native, SDL_WINDOWPOS_CENTERED_DISPLAY(id), SDL_WINDOWPOS_CENTERED_DISPLAY(id));
     }
-    if (state != kTKPWindowStateFullscreen && !SDL_SetWindowFullscreen(native, false)) return kTKPStatusUnavailable;
+    if (state != kTKPWindowStateFullscreen && !SDL_SetWindowFullscreen(native, false)) {
+#ifdef TKP_DESKTOP_SDL
+        desktop_sync_window(window);
+#endif
+        return kTKPStatusUnavailable;
+    }
     bool ok;
     switch (state) {
     case kTKPWindowStateNormal: ok = SDL_RestoreWindow(native); break;
@@ -449,6 +578,9 @@ static TKPStatus sdl_state(TKPWindowRef window, TKPWindowState state, int32_t di
     case kTKPWindowStateFullscreen: ok = SDL_SetWindowFullscreen(native, true); break;
     default: return kTKPStatusInvalid;
     }
+#ifdef TKP_DESKTOP_SDL
+    desktop_sync_window(window);
+#endif
     return ok ? kTKPStatusSuccess : kTKPStatusUnavailable;
 }
 static TKPWindowState sdl_get_state(TKPWindowRef window) {
@@ -459,14 +591,30 @@ static TKPWindowState sdl_get_state(TKPWindowRef window) {
     return kTKPWindowStateNormal;
 }
 static void sdl_limits(TKPWindowRef window, TKPSize minimum, TKPSize maximum) {
+#ifdef TKP_DESKTOP_SDL
+    if (!window_known(window)) return;
+    if (!(minimum.width >= 0 && minimum.width <= INT_MAX && minimum.height >= 0 && minimum.height <= INT_MAX &&
+        maximum.width >= 0 && maximum.width <= INT_MAX && maximum.height >= 0 && maximum.height <= INT_MAX)) return;
+    window->minimum = minimum;
+    window->maximum = maximum;
+    if (!native_window(window)) return;
+#endif
     SDL_SetWindowMinimumSize(native_window(window), (int)minimum.width, (int)minimum.height);
     SDL_SetWindowMaximumSize(native_window(window), (int)maximum.width, (int)maximum.height);
 }
-static void sdl_activate(TKPWindowRef window) { SDL_RaiseWindow(native_window(window)); }
-static bool sdl_is_active(TKPWindowRef window) { return (SDL_GetWindowFlags(native_window(window)) & SDL_WINDOW_INPUT_FOCUS) != 0; }
-static double sdl_scale(TKPWindowRef window) { return SDL_GetWindowDisplayScale(native_window(window)); }
+static void sdl_activate(TKPWindowRef window) {
+#ifdef TKP_DESKTOP_SDL
+    if (!window_known(window) || desktop_presentation(window)) return;
+#endif
+    if (native_window(window)) SDL_RaiseWindow(native_window(window));
+}
+static bool sdl_is_active(TKPWindowRef window) { return native_window(window) && (SDL_GetWindowFlags(native_window(window)) & SDL_WINDOW_INPUT_FOCUS) != 0; }
+static double sdl_scale(TKPWindowRef window) { return native_window(window) ? SDL_GetWindowDisplayScale(native_window(window)) : 1; }
 static void sdl_app_id(const char *identifier) { SDL_SetAppMetadataProperty(SDL_PROP_APP_METADATA_IDENTIFIER_STRING, identifier); }
 static TKPStatus sdl_pointer_lock(TKPWindowRef window, bool enabled) {
+#ifdef TKP_DESKTOP_SDL
+    if (!window_known(window) || desktop_presentation(window)) return kTKPStatusUnsupported;
+#endif
     return SDL_SetWindowRelativeMouseMode(native_window(window), enabled) ? kTKPStatusSuccess : kTKPStatusUnavailable;
 }
 static void sdl_set_cursor(TKPWindowRef window, TKPCursorShape shape) {
@@ -492,11 +640,36 @@ static TKPStatus sdl_set_icon(TKPWindowRef window, const void *bgra, uint32_t wi
     SDL_DestroySurface(icon);
     return ok ? kTKPStatusSuccess : kTKPStatusUnavailable;
 }
+#ifdef TKP_DESKTOP_SDL
+static TKPStatus sdl_parent(TKPWindowRef window, TKPWindowRef parent, TKPWindowRole role, TKPRect anchor) {
+    (void)anchor;
+    if (!window_known(window) || window == parent || (parent && (!window_known(parent) || window->scene != parent->scene)) ||
+        (role == kTKPWindowRoleDialog && !parent)) return kTKPStatusInvalid;
+    if (role != kTKPWindowRoleNormal && role != kTKPWindowRoleDialog) return kTKPStatusUnsupported;
+    if (window->role == kTKPWindowRolePopup || window->role == kTKPWindowRoleUtility) return kTKPStatusUnsupported;
+    for (TKPWindowRef ancestor = parent; ancestor; ancestor = ancestor->parent)
+        if (ancestor == window) return kTKPStatusInvalid;
+    if (native_window(window) && parent && !native_window(parent)) return kTKPStatusUnavailable;
+    if (native_window(window) && !SDL_SetWindowParent(native_window(window), native_window(parent)))
+        return kTKPStatusUnavailable;
+    window->parent = parent;
+    window->role = role;
+    desktop_notify_window(window);
+    return kTKPStatusSuccess;
+}
+#endif
 static const TKPWindowingInterface sdl_windowing = {
     .size = sizeof(TKPWindowingInterface), .version = kTKPWindowingVersion,
     .setState = sdl_state, .getState = sdl_get_state, .setSizeLimits = sdl_limits,
     .activate = sdl_activate, .isActive = sdl_is_active, .setApplicationId = sdl_app_id,
     .setIcon = sdl_set_icon, .scale = sdl_scale, .setCursor = sdl_set_cursor, .setPointerLocked = sdl_pointer_lock,
+#ifdef TKP_DESKTOP_SDL
+    .setParent = sdl_parent,
+    .startSceneWindows = scene_windows_start, .stopSceneWindows = scene_windows_stop,
+    .createInScene = scene_window_create, .info = scene_window_info,
+    .assignMonitor = scene_window_assign_monitor, .preferMode = scene_window_prefer_mode,
+    .acquireSurface = scene_window_acquire_surface, .releaseSurface = scene_window_release_surface,
+#endif
 };
 
 static void configure_sdl(TKPInterface *table) {
