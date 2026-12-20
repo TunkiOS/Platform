@@ -158,7 +158,7 @@ private struct MutterPlan: Equatable, Sendable {
         }
         var logical: [Argument] = []
         for root in roots {
-            let members = enabled.filter { $0.connector == root.connector || $0.source == root.connector }
+            let members = [root] + enabled.filter { $0.source == root.connector }
             guard let rootMode = state.output(root.connector)?.modes.first(where: { $0.name == root.mode }) else { return nil }
             var monitors: [Argument] = []
             for member in members {
@@ -368,6 +368,7 @@ private final class MutterMonitorService: @unchecked Sendable {
     private func makePlan(_ request: TKPMonitorRequest, state: MutterState) -> Result<MutterPlan, PlanFailure> {
         var plan = MutterPlan(state)
         var selectedPrimary: String?
+        var excludedPrimary = Set<String>()
         let changes = UnsafeBufferPointer(start: request.configurations, count: request.configurationCount)
         for change in changes {
             guard let output = output(change.monitor, in: state), let i = plan.index(output.connector) else { return .failure(.stale) }
@@ -398,6 +399,8 @@ private final class MutterMonitorService: @unchecked Sendable {
                 if change.primary {
                     if selectedPrimary != nil { return .failure(.invalid) }
                     selectedPrimary = output.connector
+                } else {
+                    excludedPrimary.insert(output.connector)
                 }
                 plan.items[i].primary = change.primary
             }
@@ -419,11 +422,13 @@ private final class MutterMonitorService: @unchecked Sendable {
             plan.items[i].primary = false
         }
         let roots = plan.items.indices.filter { plan.items[$0].enabled && plan.items[$0].source == nil }
-        guard let first = roots.first else { return .failure(.invalid) }
-        var primary = roots.first(where: { plan.items[$0].primary }) ?? first
+        let eligible = roots.filter { !excludedPrimary.contains(plan.items[$0].connector) }
+        guard let first = eligible.first else { return .failure(.invalid) }
+        var primary = eligible.first(where: { plan.items[$0].primary }) ?? first
         if let selectedPrimary {
             guard let selected = plan.index(selectedPrimary), plan.items[selected].enabled else { return .failure(.invalid) }
             primary = plan.items[selected].source.flatMap(plan.index) ?? selected
+            guard eligible.contains(primary) else { return .failure(.invalid) }
         }
         for i in plan.items.indices { plan.items[i].primary = i == primary }
         return .success(plan)
@@ -466,11 +471,17 @@ private final class MutterMonitorService: @unchecked Sendable {
         let result = mutterSubmit(state, plan: desired, method: value.operation == .persistent ? 2 : 1)
         update(mutterFetch())
         guard result == .success else { return result }
-        if value.operation == .persistent { return result }
         guard let actual = self.state, actual.owner == state.owner else { return .unavailable }
+        let actualPlan = MutterPlan(actual)
+        if value.operation == .persistent { return desired.matches(actualPlan) ? .success : .failed }
         saved = original
-        applied = MutterPlan(actual)
+        applied = actualPlan
         transactionOwner = actual.owner
+        guard desired.matches(actualPlan) else {
+            _ = restore()
+            clearTransaction()
+            return .failed
+        }
         transaction = identity()
         let duration = value.confirmationDuration > 0 ? value.confirmationDuration : 15
         guard core?.pointee.timerCreate(duration, false, { _ in mutterMonitorService.timeout() }, nil, &timer) == .success else {
