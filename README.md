@@ -353,7 +353,7 @@ services and development headers available on the target.
 | `DarwinCore` | POSIX event loop, timers, descriptor watches, storage and headless windows |
 | `DarwinSDL` | DarwinCore and the shared SDL3 provider |
 | `DarwinWiFi` | Interface discovery, power, hardware address, scanning, joining open/WPA2-Personal networks and link monitoring through IO80211Family |
-| `DarwinBluetooth` | Controller state, BLE central and peripheral GATT, scanning and advertising through `org.puredarwin.bluetoothd` XPC |
+| `DarwinBluetooth` | Controller state, BLE central and peripheral GATT, scanning and advertising through `org.pureswift.bluetoothd` XPC |
 | `DarwinDesktop` | Global CFPreferences appearance, IOKit power assertions and battery state |
 | `DarwinSecrets` | Generic passwords in Keychain via Security |
 | `Darwin` | All of the above |
@@ -390,8 +390,8 @@ The peripheral interface publishes dynamic services with read/write callbacks,
 subscriptions and advertising. Version 2 publication has an asynchronous
 completion callback. The UUID-based PAL ABI exposes the first matching instance
 when a remote GATT database has repeated UUIDs; the daemon's native interface
-can also address specific attribute handles. Older system images continue to
-support privileged status and unfiltered discovery through the line-based
+can also address specific attribute handles. Older system images continue to support privileged status and unfiltered
+discovery through the `org.puredarwin.bluetoothd` service and its line-based
 command interface.
 
 Desktop notifications, the remaining desktop services, location, accessibility
