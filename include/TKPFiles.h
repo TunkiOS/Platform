@@ -7,7 +7,6 @@ extern "C" {
 #endif
 #define kTKPFilesExtension "org.tunki.files"
 #define kTKPFilesVersion 1
-#define kTKPFilesGrantsVersion 2
 
 typedef TKP_ENUM(int32_t, TKPFileMode) {
     kTKPFileRead = 0,
@@ -162,7 +161,7 @@ typedef struct TKPFilesInterface {
     TKPStatus (*retainAccess)(const char *url, TKPFileMode mode);
     void (*releaseAccess)(const char *url, TKPFileMode mode);
 
-    /** Version 2. The application identity and private directory are copied. */
+    /** The application identity and private directory are copied. */
     TKPStatus (*start)(const char *applicationIdentifier, const char *privateDirectory);
     /** Cancels pending requests and releases the session after their callbacks. */
     void (*stop)(void);
