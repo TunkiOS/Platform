@@ -46,3 +46,17 @@ const TKPInterface *TKPBackendGetInterface(uint32_t version) {
     return &posix_interface;
 #endif
 }
+
+void TKPBackendSetMonitorProvider(const TKPBackendMonitorProvider *provider) {
+#if defined(TKP_DESKTOP_SDL) && defined(TKP_SERVICE_MONITORS)
+    service_monitor_provider = provider ? *provider : (TKPBackendMonitorProvider){0};
+#else
+    (void)provider;
+#endif
+}
+
+void TKPBackendMonitorProviderChanged(void) {
+#if defined(TKP_DESKTOP_SDL) && defined(TKP_SERVICE_MONITORS)
+    if (started) service_monitor_publish();
+#endif
+}
