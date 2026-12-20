@@ -335,6 +335,10 @@ static void mock_native_request(MockConnection *peer, xpc_object_t message) {
         mock_emit(peer, id, CFSTR("success"), NULL, false);
         CFMutableDictionaryRef link = mock_link(server_link, native_central, false);
         mock_emit(peer, 0, CFSTR("connected"), link, true); CFRelease(link);
+        CFMutableDictionaryRef mtu = native_dictionary();
+        CFDictionarySetValue(mtu, CFSTR("connection"), server_link);
+        native_put_integer(mtu, CFSTR("mtu"), 100);
+        mock_emit(peer, 0, CFSTR("mtuChanged"), mtu, false); CFRelease(mtu);
         CFMutableDictionaryRef event = native_dictionary();
         native_put_string(event, CFSTR("peer"), native_central);
         native_put_string(event, CFSTR("transaction"), "00000000-0000-4000-8000-000000000003");
@@ -544,7 +548,9 @@ static void test_instance_server(void) {
     CHECK(darwin_bluetooth.startAdvertising("Heartrate", uuids, 1) == kTKPStatusSuccess);
     pump_until(&instance_server_subscribed, 1);
     CHECK(instance_server_reads == 1 && instance_server_writes == 1);
+    CHECK(darwin_bluetooth.maximumWriteLength(native_central) == 97);
     const char *targets[] = {native_central};
+    CHECK(server->canNotify(targets, 1, 101, 98) == kTKPStatusInvalid);
     CHECK(server->canNotify(targets, 1, 101, 3) == kTKPStatusSuccess);
     CHECK(server->notify(21, native_central, 101, (const uint8_t[]){1,2,3}, 3) == kTKPStatusSuccess);
     CHECK(server->canNotify(targets, 1, 101, 3) == kTKPStatusNoMemory);
