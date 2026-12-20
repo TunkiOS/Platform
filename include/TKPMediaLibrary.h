@@ -102,6 +102,7 @@ typedef TKP_ENUM(int32_t, TKPMediaSort) {
     kTKPMediaSortCollectionOrder = 4,
 };
 
+/** A cursor belongs to the current catalog revision and query; a stale cursor must be restarted. */
 typedef struct TKPMediaQuery {
     uint32_t size;
     TKPMediaKinds kinds;
@@ -136,12 +137,18 @@ typedef TKP_ENUM(int32_t, TKPMediaLibraryOperation) {
 typedef struct TKPMediaLibraryRequest {
     uint32_t size;
     TKPMediaLibraryOperation operation;
+    /** Assets and collections may use a query with a kind, search, sort and cursor. */
     const TKPMediaQuery *query;
+    /** A selected directory for AddRoot/RemoveRoot; a readable source for Import. */
     const TKPFileReference *file;
+    /** Destination directory for filesystem imports. Native libraries may choose their own location. */
     const TKPFileReference *destination;
+    /** The catalog-scoped asset identifier for thumbnail, open, mutation or membership. */
     const char *asset;
+    /** A collection identifier for collection mutation and membership. */
     const char *collection;
     const char *name;
+    /** Fields to update on EditMetadata. Unsupported fields return Unsupported. */
     const TKPMediaMetadata *metadata;
     TKPMediaCollectionKind collectionKind;
     TKPMediaKinds kinds;
@@ -159,6 +166,7 @@ typedef struct TKPMediaLibraryReply {
     size_t collectionCount;
     const TKPFileInfo *roots;
     size_t rootCount;
+    /** Opaque cursor for the next page; null when the result is complete. */
     const char *nextCursor;
     uint64_t revision;
     /** Thumbnail encoded bytes and MIME type, borrowed during the reply. */
@@ -182,6 +190,7 @@ typedef struct TKPMediaLibraryInterface {
     uint32_t version;
     /** The application identity, private directory and handler are copied. */
     TKPStatus (*start)(const char *applicationIdentifier, const char *privateDirectory, const TKPMediaLibraryHandler *handler);
+    /** Cancels work; accepted requests finish on the pump thread before shutdown. */
     void (*stop)(void);
     TKPMediaLibraryCapabilities (*capabilities)(void);
     TKPMediaAccess (*access)(TKPMediaKinds kinds);
