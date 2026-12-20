@@ -221,7 +221,8 @@ static TKPStatus scene_info(TKPSceneRef scene, TKPSceneInfo *out) {
     for (TKPWindowRef window = windows; window; window = window->next)
         if (window->scene == scene) count++;
     TKPSceneCapabilities capabilities = scene_capabilities;
-    if (scene->role == kTKPSceneRolePresentation) capabilities &= ~kTKPSceneCapabilityActivate;
+    if (scene->role == kTKPSceneRolePresentation) capabilities &= ~(kTKPSceneCapabilityActivate | kTKPSceneCapabilityInteractive);
+    else capabilities &= ~kTKPSceneCapabilityPresentation;
     *out = (TKPSceneInfo) {
         .size = sizeof *out, .identifier = scene->identifier, .role = scene->role,
         .state = scene->state, .capabilities = capabilities, .preferredMonitor = scene->preferred,
