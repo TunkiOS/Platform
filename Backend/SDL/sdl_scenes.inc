@@ -490,6 +490,17 @@ static void wlr_publish(void) {
     }
 }
 #endif
+#ifdef TKP_SERVICE_MONITORS
+static void service_monitor_publish(void) {
+    uint64_t revision = posix_topology_revision;
+    SDL_PumpEvents();
+    desktop_topology_changed(0);
+    if (revision != posix_topology_revision) {
+        TKPEvent event = {.size = sizeof event, .type = kTKPEventDisplaysChanged};
+        posix_post_event(&event);
+    }
+}
+#endif
 #ifdef TKP_NATIVE_MONITOR_CONFIGURATION
 static TKPMonitorResult desktop_monitor_configure(const TKPMonitorRequest *configuration, uint64_t *transaction) {
 #ifdef TKP_XRANDR
@@ -497,6 +508,9 @@ static TKPMonitorResult desktop_monitor_configure(const TKPMonitorRequest *confi
 #endif
 #ifdef TKP_WLR
     if (wlr_ready) return wlr_configure(configuration, transaction);
+#endif
+#ifdef TKP_SERVICE_MONITORS
+    if (service_native) return service_monitor_configure(configuration, transaction);
 #endif
     return kTKPMonitorResultUnsupported;
 }
