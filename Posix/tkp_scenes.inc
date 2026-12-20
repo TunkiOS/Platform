@@ -1,9 +1,10 @@
-/* Headless scene and monitor model. Compiled into the POSIX provider so the
- * contract is testable without a compositor, device or graphics framework. */
+/* Shared logical scene/window lifecycle and asynchronous request dispatch.
+ * Native providers supply the placement, surface and monitor operations. */
 
 static const TKPSceneCapabilities scene_capabilities =
     kTKPSceneCapabilityInteractive | kTKPSceneCapabilityPresentation |
     kTKPSceneCapabilityMultipleWindows | kTKPSceneCapabilityReassign | kTKPSceneCapabilityActivate;
+#ifndef TKP_DESKTOP_SDL
 static const TKPWindowCapabilities scene_window_capabilities =
     kTKPWindowCapabilityIndependent | kTKPWindowCapabilityPosition |
     kTKPWindowCapabilityResize | kTKPWindowCapabilityMoveMonitor |
@@ -11,9 +12,25 @@ static const TKPWindowCapabilities scene_window_capabilities =
 static const TKPMonitorCapabilities monitor_capabilities =
     kTKPMonitorCapabilityModes | kTKPMonitorCapabilityPresentation | kTKPMonitorCapabilityInteractive;
 
+#else
+static TKPWindowCapabilities desktop_window_capabilities(TKPWindowRef window);
+static TKPStatus desktop_scene_assign(TKPSceneRef scene, TKPMonitorID preferred);
+static TKPStatus desktop_scene_activate(TKPSceneRef scene);
+static TKPStatus desktop_window_apply(TKPWindowRef window, TKPMonitorID preferred);
+static TKPStatus desktop_window_mode(TKPWindowRef window, TKPMonitorModeID mode, double refresh);
+static void desktop_window_destroy(TKPWindowRef window, bool report);
+static TKPStatus desktop_acquire_surface(TKPWindowRef window, TKPSurfaceInvalidation invalidate, void *context,
+                                        TKPNativeSurface *surface, TKPSurfaceLeaseRef *lease);
+static void desktop_release_surface(TKPSurfaceLeaseRef lease);
+#endif
+
 static TKPSceneHandler scene_handler;
 static TKPWindowingHandler scene_window_handler;
 static uint64_t scene_subscription, window_subscription;
+
+#ifndef TKP_DESKTOP_SDL
+static bool monitor_known(TKPMonitorID monitor) { return monitor && monitor == posix_monitor; }
+static bool monitor_mode_known(TKPMonitorID monitor, TKPMonitorModeID mode) { return monitor_known(monitor) && mode == posix_mode; }
 
 typedef struct posix_monitor_snapshot {
     TKPMonitorSnapshot snapshot;
@@ -54,10 +71,12 @@ static TKPStatus monitor_copy_snapshot(const TKPMonitorSnapshot **out) {
 }
 
 static void monitor_destroy_snapshot(const TKPMonitorSnapshot *snapshot) { free((void *)snapshot); }
+#endif
 
 typedef struct monitor_task {
     uint64_t request;
     TKPMonitorResult result;
+    uint64_t revision;
     TKPMonitorCompletion complete;
     void *context;
     struct monitor_task *next;
@@ -69,12 +88,17 @@ static void monitor_finish(void *context) {
     for (monitor_task **link = &monitor_tasks; *link; link = &(*link)->next) {
         if (*link == task) { *link = task->next; break; }
     }
-    posix_monitor_snapshot actual;
-    monitor_snapshot_fill(&actual);
+    const TKPMonitorSnapshot *actual = NULL;
+    TKPStatus snapshot_status = monitor_copy_snapshot(&actual);
+    if (snapshot_status != kTKPStatusSuccess && task->result == kTKPMonitorResultSuccess)
+        task->result = kTKPMonitorResultFailed;
+    if (task->result != kTKPMonitorResultCanceled && task->revision != posix_topology_revision)
+        task->result = kTKPMonitorResultStale;
     TKPMonitorReply reply = {
-        .size = sizeof reply, .result = task->result, .actual = &actual.snapshot,
+        .size = sizeof reply, .result = task->result, .actual = actual,
     };
     task->complete(task->context, task->request, &reply);
+    monitor_destroy_snapshot(actual);
 }
 
 static TKPStatus monitor_configure(uint64_t request, const TKPMonitorRequest *configuration,
@@ -83,9 +107,12 @@ static TKPStatus monitor_configure(uint64_t request, const TKPMonitorRequest *co
     if (!configuration || configuration->size < sizeof *configuration || !complete ||
         (unsigned)configuration->operation > kTKPMonitorOperationRollback ||
         (configuration->configurationCount && !configuration->configurations)) return kTKPStatusInvalid;
+#ifndef TKP_DESKTOP_SDL
     if (configuration->configurationCount > 1) return kTKPStatusInvalid;
-    if (configuration->configurationCount) {
-        const TKPMonitorConfiguration *item = configuration->configurations;
+#endif
+    bool stale = configuration->revision != posix_topology_revision;
+    for (size_t i = 0; i < configuration->configurationCount; ++i) {
+        const TKPMonitorConfiguration *item = &configuration->configurations[i];
         const TKPMonitorCapabilities valid_changes =
             kTKPMonitorCapabilityConfigureMode | kTKPMonitorCapabilityConfigurePosition |
             kTKPMonitorCapabilityConfigureScale | kTKPMonitorCapabilityConfigureRotation |
@@ -93,18 +120,22 @@ static TKPStatus monitor_configure(uint64_t request, const TKPMonitorRequest *co
             kTKPMonitorCapabilityConfigureMirror;
         if (item->size < sizeof *item || !item->monitor || !item->changes || (item->changes & ~valid_changes))
             return kTKPStatusInvalid;
+        if (!monitor_known(item->monitor) ||
+            ((item->changes & kTKPMonitorCapabilityConfigureMode) && !monitor_mode_known(item->monitor, item->mode)))
+            stale = true;
+        for (size_t j = 0; j < i; ++j)
+            if (configuration->configurations[j].monitor == item->monitor) return kTKPStatusInvalid;
     }
     for (monitor_task *task = monitor_tasks; task; task = task->next)
         if (task->request == request) return kTKPStatusInvalid;
-    /* The synthetic monitor cannot be reconfigured, but accepts a request
-     * and reports the actual state, including stale revisions and cancellation. */
+    /* Discovery-only providers report actual state and reject global changes. */
     monitor_task *task = calloc(1, sizeof *task);
     if (!task) return kTKPStatusNoMemory;
     task->request = request;
     task->complete = complete;
     task->context = context;
-    if (configuration->revision != posix_topology_revision) task->result = kTKPMonitorResultStale;
-    else if (configuration->configurationCount && configuration->configurations[0].monitor != posix_monitor) task->result = kTKPMonitorResultStale;
+    task->revision = configuration->revision;
+    if (stale) task->result = kTKPMonitorResultStale;
     else if (configuration->operation == kTKPMonitorOperationValidate && !configuration->configurationCount)
         task->result = kTKPMonitorResultSuccess;
     else task->result = kTKPMonitorResultUnsupported;
@@ -162,13 +193,29 @@ static TKPSceneRef scene_allocate(TKPSceneRole role, TKPMonitorID preferred, con
 
 static TKPStatus scene_system_initialize(void) {
     if (default_scene) return kTKPStatusSuccess;
+#ifdef TKP_DESKTOP_SDL
+    bool changed;
+    TKPStatus status = monitors_refresh(0, &changed);
+    if (status != kTKPStatusSuccess) return status;
+#else
     posix_monitor = ++next_identity;
     posix_mode = ++next_identity;
     posix_topology_revision = ++next_identity;
+#endif
+    scene_session = ++next_identity;
     default_scene = scene_allocate(kTKPSceneRoleInteractive, 0, NULL);
-    if (!default_scene) return kTKPStatusNoMemory;
+    if (!default_scene) {
+#ifdef TKP_DESKTOP_SDL
+        monitors_shutdown();
+#endif
+        return kTKPStatusNoMemory;
+    }
     default_scene->actual = posix_monitor;
+#ifdef TKP_DESKTOP_SDL
+    default_scene->state = kTKPSceneStateInactive;
+#else
     default_scene->state = kTKPSceneStateActive;
+#endif
     return kTKPStatusSuccess;
 }
 
@@ -182,12 +229,14 @@ typedef struct scene_task {
 } scene_task;
 static scene_task *scene_tasks;
 
-typedef enum window_task_kind { window_task_create, window_task_assign } window_task_kind;
+typedef enum window_task_kind { window_task_create, window_task_assign, window_task_mode, window_task_notification } window_task_kind;
 typedef struct window_task {
     uint64_t request, subscription;
     window_task_kind kind;
     TKPWindowRef window;
     TKPMonitorID target;
+    TKPMonitorModeID mode;
+    double refresh;
     struct window_task *next;
 } window_task;
 static window_task *window_tasks;
@@ -205,7 +254,12 @@ static void scene_system_shutdown(void) {
         scenes = next;
     }
     default_scene = NULL;
+#ifdef TKP_DESKTOP_SDL
+    monitors_shutdown();
+    posix_monitor = 0;
+#else
     posix_monitor = posix_mode = 0;
+#endif
     monitor_tasks = NULL;
     scene_tasks = NULL;
     window_tasks = NULL;
@@ -235,12 +289,21 @@ static TKPStatus scene_info(TKPSceneRef scene, TKPSceneInfo *out) {
 static TKPStatus scene_window_info(TKPWindowRef window, TKPWindowInfo *out) {
     if (!started) return kTKPStatusUnavailable;
     if (!out || out->size < sizeof *out || !window_known(window)) return kTKPStatusInvalid;
+#ifdef TKP_DESKTOP_SDL
+    TKPWindowCapabilities capabilities = desktop_window_capabilities(window);
+#else
     TKPWindowCapabilities capabilities = scene_window_capabilities;
+#endif
     if (window->scene && window->scene->role == kTKPSceneRolePresentation) capabilities &= ~kTKPWindowCapabilityInput;
     *out = (TKPWindowInfo) {
         .size = sizeof *out, .identifier = window->identifier, .scene = window->scene,
         .preferredMonitor = window->preferred_monitor, .actualMonitor = window->actual_monitor,
-        .capabilities = capabilities, .surfaceState = kTKPSurfaceStateUnavailable, .ready = window->ready,
+        .capabilities = capabilities, .ready = window->ready,
+#ifdef TKP_DESKTOP_SDL
+        .surfaceState = window->surface_state, .surfaceGeneration = window->surface_generation,
+#else
+        .surfaceState = kTKPSurfaceStateUnavailable,
+#endif
     };
     return kTKPStatusSuccess;
 }
@@ -283,6 +346,10 @@ static bool scene_request_pending(uint64_t request) {
 }
 
 static TKPStatus scene_apply_assignment(TKPSceneRef scene, TKPMonitorID preferred) {
+    if (preferred && !monitor_known(preferred)) return kTKPStatusStale;
+#ifdef TKP_DESKTOP_SDL
+    return desktop_scene_assign(scene, preferred);
+#else
     /* Materialize the callback targets before changing state: on allocation
      * failure the scene and its windows retain their previous assignment. */
     size_t count = 0;
@@ -311,17 +378,22 @@ static TKPStatus scene_apply_assignment(TKPSceneRef scene, TKPMonitorID preferre
         free(snapshot);
     }
     return kTKPStatusSuccess;
+#endif
 }
 
+#ifndef TKP_DESKTOP_SDL
 static void scene_activate_now(TKPSceneRef scene, uint64_t subscription) {
+    uint64_t session = scene_session;
     for (TKPSceneRef item = scenes; item; item = item->next) {
         if (item != scene && !item->retired && item->state == kTKPSceneStateActive) {
             item->state = kTKPSceneStateInactive;
             scene_report(item, subscription);
+            if (!started || scene_session != session) return;
         }
     }
     scene->state = kTKPSceneStateActive;
 }
+#endif
 
 static void scene_finish(void *context) {
     scene_task *task = context;
@@ -329,18 +401,34 @@ static void scene_finish(void *context) {
         if (*link == task) { *link = task->next; break; }
     }
     TKPSceneRef scene = task->scene;
+    uint64_t session = scene_session;
     TKPStatus status = kTKPStatusSuccess;
     if (!scene_known(scene)) status = kTKPStatusCanceled;
     else switch (task->kind) {
         case scene_task_create:
+#ifdef TKP_DESKTOP_SDL
+            if (scene->preferred && !monitor_known(scene->preferred)) {
+                scene->state = kTKPSceneStateDetached;
+                status = kTKPStatusStale;
+            } else {
+                scene->actual = scene->preferred ? scene->preferred : posix_monitor;
+                if (scene->role == kTKPSceneRolePresentation) scene->presentation_target = scene->actual;
+                scene->state = scene->actual ? kTKPSceneStateInactive : kTKPSceneStateDetached;
+            }
+#else
             scene->actual = posix_monitor;
             scene->state = kTKPSceneStateInactive;
+#endif
             break;
         case scene_task_assign:
             status = scene_apply_assignment(scene, task->target);
             break;
         case scene_task_activate:
+#ifdef TKP_DESKTOP_SDL
+            status = desktop_scene_activate(scene);
+#else
             scene_activate_now(scene, task->subscription);
+#endif
             break;
         case scene_task_destroy: {
             for (;;) {
@@ -349,10 +437,15 @@ static void scene_finish(void *context) {
                     if (item->scene == scene) { child = item; break; }
                 }
                 if (!child) break;
+#ifdef TKP_DESKTOP_SDL
+                desktop_window_destroy(child, true);
+#else
                 child->ready = false;
                 child->actual_monitor = 0;
                 scene_window_report(child, window_subscription);
                 posix_window_destroy(child);
+#endif
+                if (!started || scene_session != session) return;
             }
             scene->actual = 0;
             scene->state = kTKPSceneStateDisconnected;
@@ -360,10 +453,11 @@ static void scene_finish(void *context) {
         }
         case scene_task_notification: break;
     }
-    if (status == kTKPStatusSuccess) scene_report(scene, task->subscription);
+    if (!started || scene_session != session) return;
+    if (scene_known(scene)) scene_report(scene, task->subscription);
     if (task->kind != scene_task_notification && task->subscription == scene_subscription && scene_handler.finished)
         scene_handler.finished(scene_handler.context, task->request, scene, status);
-    if (task->kind == scene_task_destroy && status == kTKPStatusSuccess && scene_known(scene)) scene->retired = true;
+    if (started && scene_session == session && task->kind == scene_task_destroy && status == kTKPStatusSuccess && scene_known(scene)) scene->retired = true;
 }
 
 static TKPStatus scene_submit(scene_task_kind kind, uint64_t request, TKPSceneRef scene, TKPMonitorID target) {
@@ -384,7 +478,7 @@ static TKPStatus scene_create(uint64_t request, const TKPSceneConfiguration *con
     if (!configuration || configuration->size < sizeof *configuration || !out ||
         (unsigned)configuration->role > kTKPSceneRolePresentation || !scene_handler.finished ||
         scene_request_pending(request)) return kTKPStatusInvalid;
-    if (configuration->monitor && configuration->monitor != posix_monitor) return kTKPStatusStale;
+    if (configuration->monitor && !monitor_known(configuration->monitor)) return kTKPStatusStale;
     TKPSceneRef scene = scene_allocate(configuration->role, configuration->monitor, configuration->restorationIdentifier);
     if (!scene) return kTKPStatusNoMemory;
     TKPStatus status = scene_submit(scene_task_create, request, scene, configuration->monitor);
@@ -402,7 +496,7 @@ static TKPStatus scene_destroy(uint64_t request, TKPSceneRef scene) {
 
 static TKPStatus scene_assign_monitor(uint64_t request, TKPSceneRef scene, TKPMonitorID monitor) {
     if (!scene_known(scene) || scene->closing) return kTKPStatusInvalid;
-    if (monitor && monitor != posix_monitor) return kTKPStatusStale;
+    if (monitor && !monitor_known(monitor)) return kTKPStatusStale;
     return scene_submit(scene_task_assign, request, scene, monitor);
 }
 
@@ -462,7 +556,7 @@ static void scene_windows_stop(void) {
 
 static bool window_request_pending(uint64_t request) {
     for (window_task *task = window_tasks; task; task = task->next)
-        if (task->request == request && task->subscription == window_subscription) return true;
+        if (task->kind != window_task_notification && task->request == request && task->subscription == window_subscription) return true;
     return false;
 }
 
@@ -475,21 +569,29 @@ static void scene_window_finish(void *context) {
     TKPStatus status = kTKPStatusSuccess;
     if (!window_known(window)) status = kTKPStatusCanceled;
     else {
+#ifdef TKP_DESKTOP_SDL
+        if (task->kind == window_task_create || task->kind == window_task_assign)
+            status = desktop_window_apply(window, task->kind == window_task_create ? window->preferred_monitor : task->target);
+        else if (task->kind == window_task_mode)
+            status = desktop_window_mode(window, task->mode, task->refresh);
+#else
         if (task->kind == window_task_assign) window->preferred_monitor = task->target;
         window->actual_monitor = window->scene->actual;
         window->ready = window->actual_monitor != 0;
+#endif
         scene_window_report(window, task->subscription);
         if (!window_known(window)) status = kTKPStatusCanceled;
     }
-    if (task->subscription == window_subscription && scene_window_handler.finished)
+    if (task->kind != window_task_notification && task->subscription == window_subscription && scene_window_handler.finished)
         scene_window_handler.finished(scene_window_handler.context, task->request, window, status);
 }
 
-static TKPStatus scene_window_submit(window_task_kind kind, uint64_t request, TKPWindowRef window, TKPMonitorID target) {
-    if (!scene_window_handler.finished || window_request_pending(request)) return kTKPStatusInvalid;
+static TKPStatus scene_window_submit(window_task_kind kind, uint64_t request, TKPWindowRef window, TKPMonitorID target,
+                                     TKPMonitorModeID mode, double refresh) {
+    if (kind != window_task_notification && (!scene_window_handler.finished || window_request_pending(request))) return kTKPStatusInvalid;
     window_task *task = calloc(1, sizeof *task);
     if (!task) return kTKPStatusNoMemory;
-    *task = (window_task) { .request = request, .subscription = window_subscription, .kind = kind, .window = window, .target = target };
+    *task = (window_task) { .request = request, .subscription = window_subscription, .kind = kind, .window = window, .target = target, .mode = mode, .refresh = refresh };
     TKPStatus status = posix_queue_callback(scene_window_finish, task, free);
     if (status != kTKPStatusSuccess) { free(task); return status; }
     task->next = window_tasks;
@@ -504,7 +606,13 @@ static TKPStatus scene_window_create(uint64_t request, const TKPSceneWindowConfi
         (unsigned)configuration->role > kTKPWindowRoleUtility) return kTKPStatusInvalid;
     TKPSceneRef scene = configuration->scene ? configuration->scene : default_scene;
     if (!scene_known(scene) || scene->closing) return kTKPStatusInvalid;
-    if (configuration->monitor && configuration->monitor != posix_monitor) return kTKPStatusStale;
+    if (configuration->monitor && !monitor_known(configuration->monitor)) return kTKPStatusStale;
+#ifdef TKP_DESKTOP_SDL
+    if (configuration->role == kTKPWindowRolePopup &&
+        (!(configuration->anchor.origin.x >= INT_MIN && configuration->anchor.origin.x <= INT_MAX) ||
+         !(configuration->anchor.origin.y + configuration->anchor.size.height >= INT_MIN &&
+           configuration->anchor.origin.y + configuration->anchor.size.height <= INT_MAX))) return kTKPStatusInvalid;
+#endif
     if (configuration->parent && (!window_known(configuration->parent) || configuration->parent->scene != scene)) return kTKPStatusInvalid;
     if ((configuration->role == kTKPWindowRoleDialog || configuration->role == kTKPWindowRolePopup) && !configuration->parent)
         return kTKPStatusInvalid;
@@ -514,10 +622,13 @@ static TKPStatus scene_window_create(uint64_t request, const TKPSceneWindowConfi
     window->scene = scene;
     window->parent = configuration->parent;
     window->role = configuration->role;
+#ifdef TKP_DESKTOP_SDL
+    window->anchor = configuration->anchor;
+#endif
     window->preferred_monitor = configuration->monitor;
     window->actual_monitor = 0;
     window->ready = false;
-    status = scene_window_submit(window_task_create, request, window, 0);
+    status = scene_window_submit(window_task_create, request, window, 0, 0, 0);
     if (status != kTKPStatusSuccess) { posix_window_destroy(window); return status; }
     *out = window;
     return kTKPStatusSuccess;
@@ -525,25 +636,41 @@ static TKPStatus scene_window_create(uint64_t request, const TKPSceneWindowConfi
 
 static TKPStatus scene_window_assign_monitor(uint64_t request, TKPWindowRef window, TKPMonitorID monitor) {
     if (!window_known(window) || window->scene->closing) return kTKPStatusInvalid;
-    if (monitor && monitor != posix_monitor) return kTKPStatusStale;
-    return scene_window_submit(window_task_assign, request, window, monitor);
+    if (monitor && !monitor_known(monitor)) return kTKPStatusStale;
+    return scene_window_submit(window_task_assign, request, window, monitor, 0, 0);
 }
 
 static TKPStatus scene_window_prefer_mode(uint64_t request, TKPWindowRef window, TKPMonitorModeID mode, double refresh_rate) {
+#ifdef TKP_DESKTOP_SDL
+    if (!window_known(window) || !(refresh_rate >= 0) || refresh_rate > 10000) return kTKPStatusInvalid;
+    if (mode && !monitor_mode_known(window->actual_monitor, mode)) return kTKPStatusStale;
+    return scene_window_submit(window_task_mode, request, window, 0, mode, refresh_rate);
+#else
     (void)request; (void)mode; (void)refresh_rate;
     return window_known(window) ? kTKPStatusUnsupported : kTKPStatusInvalid;
+#endif
 }
 
 static TKPStatus scene_window_acquire_surface(TKPWindowRef window, TKPSurfaceInvalidation invalidate, void *context,
                                               TKPNativeSurface *surface, TKPSurfaceLeaseRef *lease) {
+#ifdef TKP_DESKTOP_SDL
+    return desktop_acquire_surface(window, invalidate, context, surface, lease);
+#else
     (void)invalidate; (void)context; (void)surface; (void)lease;
     pthread_mutex_lock(&lock);
     bool known = window_known(window);
     pthread_mutex_unlock(&lock);
     return known ? kTKPStatusUnsupported : kTKPStatusInvalid;
+#endif
 }
 
-static void scene_window_release_surface(TKPSurfaceLeaseRef lease) { (void)lease; }
+static void scene_window_release_surface(TKPSurfaceLeaseRef lease) {
+#ifdef TKP_DESKTOP_SDL
+    desktop_release_surface(lease);
+#else
+    (void)lease;
+#endif
+}
 
 static void scene_window_activated(TKPWindowRef window) {
     if (!window_known(window) || !scene_known(window->scene) || window->scene->role != kTKPSceneRoleInteractive) return;
