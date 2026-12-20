@@ -19,7 +19,8 @@ provide its own: Linux, Android, ChromeOS, PureDarwin, or a test double.
   systems, to the journal where systemd is present (opened at run time
   too) and to `syslog` otherwise (`Posix/tkp_log.c`).
 - `Backend/` is the reusable SDL3 provider, built on the POSIX core.
-  `Linux/` composes it with Linux-specific Swift DBus services.
+  `Linux/` composes it with Linux-specific Swift DBus services and `Darwin/`
+  adds native Darwin services to the same C table.
 - `Loader/` is a small host-side loader for programs not written in Swift.
 - `Swift/` is the Swift side: a `Platform` protocol, and `CPlatform`, which
   loads a platform library by path and adapts its table to the protocol.
@@ -87,8 +88,8 @@ those two extensions.
 
 - **SwiftPM:** `Package.swift` has `CTKP` (the headers and the host
   loader), `TunkiPlatform` (the Swift layer) and `TunkiPlatformPOSIX` (the
-  platform library, as a dynamic product), plus the opt-in `TunkiPlatformSDL` and `TunkiPlatformLinux`
-  dynamic products. Use Swift 6.4 for the package with traits and the DBus dependency. `swift run tkp-swift-tests
+  platform library, as a dynamic product), plus the opt-in `TunkiPlatformSDL`, `TunkiPlatformLinux` and
+  `TunkiPlatformDarwin` dynamic products. Use Swift 6.4 for the package with traits and the DBus dependency. `swift run tkp-swift-tests
   .build/debug/libTunkiPlatformPOSIX.dylib` runs the Swift tests against it.
 - **CMake:** `CMakeLists.txt` builds `libTunkiPlatform.so` (or
   `.dylib`) as `TunkiPlatform::POSIX`, the loader as `TunkiPlatform::Loader`
@@ -134,9 +135,11 @@ subject to the compositor's policy.
 ### Shared SDL backend
 
 Other platforms can load SDL on its own as `TunkiPlatformSDL`, with native
-windows, event handling, audio, gamepads and the shared POSIX services, including logging and ALSA MIDI when available. This
-provider has no DBus linkage. Linux uses the same underlying `TKPBackendCore` table and adds
-system-specific services. The SDL library identifies itself as `sdl`.
+windows, event handling, audio, gamepads and the shared POSIX services,
+including logging and ALSA MIDI when available. This provider has no DBus
+linkage. The Linux and Darwin providers use the same underlying
+`TKPBackendCore` table and add system-specific services. The SDL library
+identifies itself as `sdl`.
 
 ```sh
 swift build --product TunkiPlatformSDL --traits SDL
@@ -162,6 +165,73 @@ docker run --rm tunki-platform-linux
 From a Linux desktop with the dependencies installed, `Scripts/test-linux.sh`
 runs the same test. Actual Wi-Fi and desktop settings require the host's
 NetworkManager, UPower and desktop portal services on their respective buses.
+
+## Darwin backend
+
+The Darwin provider targets PureDarwin's native services without linking the
+AppKit, CoreWLAN or CoreBluetooth frameworks that Tunki itself implements.
+The optional SDL3 provider supplies windows, input, audio and display on a
+system with an SDL3 video driver. Build with SwiftPM:
+
+```sh
+swift build --product TunkiPlatformDarwin --traits Darwin
+```
+
+The resulting `libTunkiPlatformDarwin.dylib` exports `TKPGetInterface` and
+identifies itself as `darwin`. Select traits individually to suit the
+services and development headers available on the target.
+
+| Trait | Provider |
+|---|---|
+| `DarwinCore` | POSIX event loop, timers, descriptor watches, storage and headless windows |
+| `DarwinSDL` | DarwinCore and the shared SDL3 provider |
+| `DarwinWiFi` | Interface discovery, power, hardware address, scanning, joining open/WPA2-Personal networks and link monitoring through IO80211Family |
+| `DarwinBluetooth` | Controller state and unfiltered BLE discovery through `org.puredarwin.bluetoothd` XPC |
+| `DarwinDesktop` | Global CFPreferences appearance, IOKit power assertions and battery state |
+| `DarwinSecrets` | Generic passwords in Keychain via Security |
+| `Darwin` | All of the above |
+
+Without a Darwin trait, the Darwin product returns no interface. Each native
+service trait also enables DarwinCore. The `DarwinSDL` trait enables the shared
+`SDL` trait and needs SDL3 (3.2 or newer), with a driver appropriate to the
+system. The C provider can also be built without SwiftPM, using the PureDarwin
+SDK and CMake:
+
+```sh
+cmake -S . -B build -DTKP_BUILD_DARWIN=ON -DTKP_BUILD_SDL=ON
+cmake --build build --target TKPDarwin
+```
+
+Omit `TKP_BUILD_SDL` for a headless provider. The CMake options
+`TKP_DARWIN_WIFI`, `TKP_DARWIN_BLUETOOTH`, `TKP_DARWIN_DESKTOP` and
+`TKP_DARWIN_SECRETS` select the native services; all four default to ON when
+building Darwin. `TunkiPlatform::Darwin` is the corresponding CMake target.
+
+PureDarwin currently exposes Wi-Fi through its [IO80211Family ABI](https://github.com/PureDarwin/PureDarwin/blob/5a6063e44899297b280ae8909bf5971343e716db/src/Kernel/Extensions/IO80211Family/apple80211_ioctl.h),
+used by [its Wi-Fi utility](https://github.com/PureDarwin/PureDarwin/blob/5a6063e44899297b280ae8909bf5971343e716db/src/Userspace/wifiutil/pdwifi.c).
+The provider follows that ABI and publishes the system's Wi-Fi change
+notification. Scan and association results are reported on the PAL event
+loop. The ABI is specific to PureDarwin, so a stock macOS driver need not
+answer these requests. Authentication of the current network is obtained
+from the scanned entry for its BSSID when available.
+
+The [PureDarwin Bluetooth XPC service](https://github.com/PureDarwin/PureDarwin/blob/5a6063e44899297b280ae8909bf5971343e716db/src/Userspace/pdbluetoothd/pdbt_xpc.h)
+currently only exposes status, scans and administrative HID pairing. It
+requires root and supplies neither raw advertisements nor generic GATT
+connections. The provider reports that authorization and supports discovery;
+GATT requests and advertising are unsupported until the daemon exposes an
+application-facing GATT transport. PureDarwin already hosts NimBLE in the
+daemon, which owns the radio. The existing PureSwift Bluetooth libraries
+can handle UUIDs and ATT/GATT data when that transport is available.
+
+Desktop notifications, the remaining desktop services, location, accessibility
+and MIDI on Darwin still require providers. Services missing from the SDK or
+system daemon can be left disabled. On macOS, `Scripts/test-darwin.sh` checks
+trait gating, the loader, timers, dummy SDL surfaces and service validation.
+An emulated IO80211Family interface exercises Wi-Fi wire records, WPA2 key
+derivation, scan and association completions, timeouts, and link changes.
+A mock Bluetooth service verifies the XPC status and discovery protocol,
+deduplication, and stopping a scan from its callback. Real radio operations need a PureDarwin machine with supported hardware.
 
 ## The C contract's rules
 
@@ -242,7 +312,7 @@ The Linux library offers SDL3 windowing, display, keyboard, mouse and touch even
 IME, audio and gamepads, plus the DBus-backed queries listed above. Bluetooth,
 Wi-Fi scanning and joining, notifications, secrets, location, accessibility,
 sensor readings, local network service advertising, advanced drag
-and clipboard support still need providers. The headless POSIX library continues
+and clipboard support still need providers on Linux. The headless POSIX library continues
 to provide core, descriptor watching, display, storage, windowing records and
 permissions. Wi-Fi has a protocol and still needs a Swift consumer adapter over
-its table. Android and PureDarwin still need native providers.
+its table. Android still needs its own native provider.

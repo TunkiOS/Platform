@@ -23,4 +23,9 @@ if(TARGET TunkiPlatform::TKPSDL AND NOT TARGET TunkiPlatform::SDL)
   target_link_libraries(TunkiPlatform::SDL INTERFACE TunkiPlatform::TKPSDL)
 endif()
 
+if(TARGET TunkiPlatform::TKPDarwin AND NOT TARGET TunkiPlatform::Darwin)
+  add_library(TunkiPlatform::Darwin INTERFACE IMPORTED)
+  target_link_libraries(TunkiPlatform::Darwin INTERFACE TunkiPlatform::TKPDarwin)
+endif()
+
 check_required_components(TunkiPlatform)
