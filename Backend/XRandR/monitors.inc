@@ -41,6 +41,16 @@ static void randr_monitors_dispose(randr_monitor *entries, size_t count) {
 /* Nontrivial RandR transforms and panning are owned by the existing desktop
  * until the PAL can preserve their full state in a transaction. */
 static bool randr_can_configure(const randr_state *state) {
+    // Xwayland's RandR outputs describe the compositor's exposed desktop,
+    // while monitor changes belong to the Wayland compositor itself.
+    int opcode, event, error;
+    if (XQueryExtension(randr_display, "XWAYLAND", &opcode, &event, &error))
+        return false;
+    for (int i = 0; i < state->resources->noutput; ++i) {
+        const XRROutputInfo *output = state->outputs[i];
+        if (output->nameLen >= 8 && !strncmp(output->name, "XWAYLAND", 8))
+            return false;
+    }
     for (int i = 0; i < state->resources->ncrtc; ++i) {
         if (!state->crtcs[i]->mode)
             continue;
@@ -303,7 +313,7 @@ static TKPMonitorResult randr_restore_locked(const randr_plan *saved, const rand
         return kTKPMonitorResultUnavailable;
     randr_plan *current = randr_plan_current(state);
     TKPMonitorResult result = kTKPMonitorResultStale;
-    if (current && (!applied || randr_plan_equal(current, applied))) {
+    if (current && randr_can_configure(state) && (!applied || randr_plan_equal(current, applied))) {
         result = randr_apply(state, saved);
         if (result == kTKPMonitorResultSuccess) {
             randr_state *actual = randr_read();
@@ -367,7 +377,8 @@ static TKPMonitorResult randr_configure(const TKPMonitorRequest *request, uint64
         } else {
             randr_state *state = randr_read();
             randr_plan *actual = state ? randr_plan_current(state) : NULL;
-            result = randr_plan_equal(actual, randr_applied_plan) ? kTKPMonitorResultSuccess : kTKPMonitorResultStale;
+            result = state && randr_can_configure(state) && randr_plan_equal(actual, randr_applied_plan)
+                         ? kTKPMonitorResultSuccess : kTKPMonitorResultStale;
             randr_plan_destroy(actual);
             randr_state_destroy(state);
         }
@@ -386,6 +397,10 @@ static TKPMonitorResult randr_configure(const TKPMonitorRequest *request, uint64
     TKPMonitorResult result = kTKPMonitorResultFailed;
     if (!state || !original || !desired)
         goto finish;
+    if (!randr_can_configure(state)) {
+        result = kTKPMonitorResultStale;
+        goto finish;
+    }
     if (randr_serial != state->resources->configTimestamp || randr_timestamp != state->resources->timestamp) {
         result = kTKPMonitorResultStale;
         goto finish;
