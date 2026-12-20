@@ -232,6 +232,13 @@ static void release_lease(void *context,TKPSurfaceLeaseRef lease){
     (void)context;lease_interface->releaseSurface(lease);invalidated=true;
 }
 static void draw_frame(void *context,double timestamp,double target){(void)timestamp;(void)target;(*(unsigned*)context)++;}
+static uint64_t monitor_request;
+static TKPMonitorResult monitor_result;
+static void monitor_finished(void *context,uint64_t request,const TKPMonitorReply *reply){
+    (void)context;
+    monitor_request=request;
+    monitor_result=reply->actual && !reply->transaction ? reply->result : kTKPMonitorResultFailed;
+}
 static int windowing_test(const TKPInterface *pal){
     const TKPMonitorsInterface *monitoring=pal->extension(kTKPMonitorsExtension,1);
     const TKPScenesInterface *scenes=pal->extension(kTKPScenesExtension,1);
@@ -255,6 +262,26 @@ static int windowing_test(const TKPInterface *pal){
         if(!external)pal->pumpEvents(0.05);
     }
     CHECK(primary&&external&&external!=primary);
+    const TKPMonitorSnapshot *native_snapshot=NULL;
+    CHECK(monitoring->copySnapshot(&native_snapshot)==kTKPStatusSuccess);
+    CHECK(!(native_snapshot->capabilities&(kTKPMonitorCapabilityTemporary|kTKPMonitorCapabilityPersistent|
+        kTKPMonitorCapabilityConfigureMode|kTKPMonitorCapabilityConfigurePosition|kTKPMonitorCapabilityConfigureScale|
+        kTKPMonitorCapabilityConfigureRotation|kTKPMonitorCapabilityConfigurePrimary|
+        kTKPMonitorCapabilityConfigureEnabled|kTKPMonitorCapabilityConfigureMirror)));
+    TKPMonitorConfiguration native_change={.size=sizeof native_change,.monitor=external,
+        .changes=kTKPMonitorCapabilityConfigurePosition,.position={100,100}};
+    TKPMonitorRequest native_request={.size=sizeof native_request,.operation=kTKPMonitorOperationTemporary,
+        .revision=native_snapshot->revision,.configurations=&native_change,.configurationCount=1};
+    monitoring->destroySnapshot(native_snapshot);
+    CHECK(monitoring->configure(1,&native_request,monitor_finished,NULL)==kTKPStatusSuccess);
+    deadline=pal->monotonicTime()+5;
+    while(monitor_request!=1&&pal->monotonicTime()<deadline)pal->pumpEvents(0.05);
+    CHECK(monitor_request==1&&monitor_result==kTKPMonitorResultUnsupported);
+    native_request.operation=kTKPMonitorOperationPersistent;
+    CHECK(monitoring->configure(2,&native_request,monitor_finished,NULL)==kTKPStatusSuccess);
+    deadline=pal->monotonicTime()+5;
+    while(monitor_request!=2&&pal->monotonicTime()<deadline)pal->pumpEvents(0.05);
+    CHECK(monitor_request==2&&monitor_result==kTKPMonitorResultUnsupported);
     TKPSceneConfiguration conf={.size=sizeof conf,.role=kTKPSceneRolePresentation,.monitor=external};
     TKPSceneRef presentation=NULL;
     CHECK(scenes->create(10,&conf,&presentation)==kTKPStatusSuccess);
