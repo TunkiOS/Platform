@@ -1,5 +1,6 @@
 @PACKAGE_INIT@
 
+set(_tkp_library_directory "@PACKAGE_CMAKE_INSTALL_LIBDIR@")
 include(CMakeFindDependencyMacro)
 find_dependency(Threads)
 include("${CMAKE_CURRENT_LIST_DIR}/TunkiPlatformTargets.cmake")
@@ -27,5 +28,23 @@ if(TARGET TunkiPlatform::TKPDarwin AND NOT TARGET TunkiPlatform::Darwin)
   add_library(TunkiPlatform::Darwin INTERFACE IMPORTED)
   target_link_libraries(TunkiPlatform::Darwin INTERFACE TunkiPlatform::TKPDarwin)
 endif()
+
+# Stable production target regardless of the selected provider implementation.
+if(NOT TARGET TunkiPlatform::Platform)
+  if("@_tkp_platform@" STREQUAL "Darwin")
+    add_library(TunkiPlatform::Platform INTERFACE IMPORTED)
+    target_link_libraries(TunkiPlatform::Platform INTERFACE TunkiPlatform::TKPDarwin)
+  elseif("@_tkp_platform@" STREQUAL "POSIX")
+    add_library(TunkiPlatform::Platform INTERFACE IMPORTED)
+    target_link_libraries(TunkiPlatform::Platform INTERFACE TunkiPlatform::TKPPOSIX)
+  else()
+    add_library(TunkiPlatform::Platform SHARED IMPORTED)
+    set_target_properties(TunkiPlatform::Platform PROPERTIES
+      IMPORTED_LOCATION "${_tkp_library_directory}/@_tkp_canonical_filename@"
+      IMPORTED_SONAME "@_tkp_canonical_filename@"
+      INTERFACE_LINK_LIBRARIES TunkiPlatform::TKPHeaders)
+  endif()
+endif()
+unset(_tkp_library_directory)
 
 check_required_components(TunkiPlatform)

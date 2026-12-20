@@ -16,6 +16,7 @@ extern "C" {
 
 #define kTKPWiFiExtension "org.tunki.wifi"
 #define kTKPWiFiVersion 1
+#define kTKPWiFiJoinModesVersion 2
 
 typedef TKP_ENUM(int32_t, TKPWiFiSecurity) {
     kTKPWiFiSecurityOpen = 0,
@@ -56,6 +57,11 @@ typedef struct TKPWiFiHandler {
     void (*linkChanged)(void *context, const char *interface);
 } TKPWiFiHandler;
 
+typedef TKP_ENUM(int32_t, TKPWiFiJoinMode) {
+    kTKPWiFiJoinSystem = 0,
+    kTKPWiFiJoinLocal = 1,
+};
+
 typedef struct TKPWiFiInterface {
     uint32_t size;
     uint32_t version;
@@ -76,6 +82,12 @@ typedef struct TKPWiFiInterface {
     void (*leave)(const char *interface);
     /** The network the interface is on; false when it is on none. */
     bool (*currentNetwork)(const char *interface, TKPWiFiNetwork *network, char *ssidBuffer, size_t ssidCapacity, char *bssidBuffer, size_t bssidCapacity);
+    /** Version 2: explicit join mode. Local joins are owned by their request token.
+     * joinFinished reports when the selected network is actually available. */
+    TKPStatus (*joinWithMode)(uint64_t request, const char *interface, const char *ssid, const char *passphrase, TKPWiFiJoinMode mode);
+    /** Binds a socket to a successfully joined app-local network without changing other sockets. */
+    TKPStatus (*bindSocket)(uint64_t request, int descriptor);
+    void (*leaveRequest)(uint64_t request);
 } TKPWiFiInterface;
 
 #ifdef __cplusplus

@@ -17,6 +17,17 @@ static SDL_Window *native_window(TKPWindowRef window) {
     return window ? window->native : NULL;
 }
 
+/* Android's SDL window coordinates are physical pixels; the PAL uses points. */
+static double sdl_coordinate_scale(SDL_Window *window) {
+#ifdef __ANDROID__
+    float scale = window ? SDL_GetWindowDisplayScale(window) : SDL_GetDisplayContentScale(SDL_GetPrimaryDisplay());
+    return scale > 0 ? scale : 1;
+#else
+    (void)window;
+    return 1;
+#endif
+}
+
 static TKPWindowRef tkp_window(SDL_WindowID id) {
     SDL_Window *native = SDL_GetWindowFromID(id);
     return native ? SDL_GetPointerProperty(SDL_GetWindowProperties(native), "tkp.window", NULL) : NULL;
@@ -84,7 +95,18 @@ static size_t sdl_events(void) {
             case SDL_EVENT_GAMEPAD_BUTTON_DOWN: case SDL_EVENT_GAMEPAD_BUTTON_UP:
                 if (gamepads_started) { gamepad_changed(input.gbutton.which); delivered++; }
                 continue;
-            case SDL_EVENT_QUIT:
+            case SDL_EVENT_WILL_ENTER_BACKGROUND: case SDL_EVENT_DID_ENTER_FOREGROUND:
+                event.type = kTKPEventApplicationActive;
+                event.u.active.active = input.type == SDL_EVENT_DID_ENTER_FOREGROUND;
+                break;
+            case SDL_EVENT_DID_ENTER_BACKGROUND: case SDL_EVENT_WILL_ENTER_FOREGROUND:
+                event.type = kTKPEventApplicationBackground;
+                event.u.background.background = input.type == SDL_EVENT_DID_ENTER_BACKGROUND;
+                break;
+            case SDL_EVENT_LOW_MEMORY:
+                event.type = kTKPEventMemoryWarning;
+                break;
+            case SDL_EVENT_TERMINATING: case SDL_EVENT_QUIT:
                 event.type = kTKPEventApplicationWillTerminate;
                 break;
             case SDL_EVENT_KEY_DOWN: case SDL_EVENT_KEY_UP:
@@ -188,6 +210,18 @@ static size_t sdl_events(void) {
             event.window->mouse_buttons = 0;
             memset(event.window->fingers, 0, sizeof event.window->fingers);
         }
+#ifdef __ANDROID__
+        double scale = sdl_coordinate_scale(native_window(event.window));
+        if (event.type == kTKPEventPointer) {
+            event.u.pointer.location.x /= scale; event.u.pointer.location.y /= scale;
+        } else if (event.type == kTKPEventScroll) {
+            event.u.scroll.location.x /= scale; event.u.scroll.location.y /= scale;
+        } else if (event.type == kTKPEventWindowResized) {
+            event.u.resized.size.width /= scale; event.u.resized.size.height /= scale;
+        } else if (event.type == kTKPEventWindowMoved) {
+            event.u.moved.origin.x /= scale; event.u.moved.origin.y /= scale;
+        }
+#endif
         posix_post_event(&event);
     }
     return delivered;
@@ -255,10 +289,14 @@ static bool valid_size(TKPSize size) {
 
 static TKPStatus sdl_window_create(const TKPWindowConfig *config, TKPWindowRef *out) {
     if (!config || config->size < sizeof *config || !out || !valid_size(config->frame.size) || !valid_origin(config->frame.origin)) return kTKPStatusInvalid;
+    double scale = sdl_coordinate_scale(NULL);
+    TKPSize nativeSize = {config->frame.size.width * scale, config->frame.size.height * scale};
+    TKPPoint nativeOrigin = {config->frame.origin.x * scale, config->frame.origin.y * scale};
+    if (!valid_size(nativeSize) || !valid_origin(nativeOrigin)) return kTKPStatusInvalid;
     SDL_WindowFlags flags = SDL_WINDOW_HIDDEN | SDL_WINDOW_HIGH_PIXEL_DENSITY;
     if (config->resizable) flags |= SDL_WINDOW_RESIZABLE;
     if (config->borderless) flags |= SDL_WINDOW_BORDERLESS;
-    SDL_Window *native = SDL_CreateWindow(config->title ? config->title : "", (int)config->frame.size.width, (int)config->frame.size.height, flags);
+    SDL_Window *native = SDL_CreateWindow(config->title ? config->title : "", (int)nativeSize.width, (int)nativeSize.height, flags);
     if (!native) return kTKPStatusUnavailable;
     TKPWindowRef window;
     TKPStatus status = posix_window_create(config, &window);
@@ -267,7 +305,7 @@ static TKPStatus sdl_window_create(const TKPWindowConfig *config, TKPWindowRef *
     if (!SDL_SetPointerProperty(SDL_GetWindowProperties(native), "tkp.window", window)) {
         SDL_DestroyWindow(native); posix_window_destroy(window); return kTKPStatusUnavailable;
     }
-    SDL_SetWindowPosition(native, (int)config->frame.origin.x, (int)config->frame.origin.y);
+    SDL_SetWindowPosition(native, (int)nativeOrigin.x, (int)nativeOrigin.y);
     *out = window;
     return kTKPStatusSuccess;
 }
@@ -281,9 +319,13 @@ static TKPRect sdl_window_frame(TKPWindowRef window) {
     int x = 0, y = 0, w = 0, h = 0;
     SDL_GetWindowPosition(native_window(window), &x, &y);
     SDL_GetWindowSize(native_window(window), &w, &h);
-    return (TKPRect){ { x, y }, { w, h } };
+    double scale = sdl_coordinate_scale(native_window(window));
+    return (TKPRect){ { x / scale, y / scale }, { w / scale, h / scale } };
 }
 static void sdl_window_set_frame(TKPWindowRef window, TKPRect frame) {
+    double scale = sdl_coordinate_scale(native_window(window));
+    frame.origin.x *= scale; frame.origin.y *= scale;
+    frame.size.width *= scale; frame.size.height *= scale;
     if (valid_origin(frame.origin)) SDL_SetWindowPosition(native_window(window), (int)frame.origin.x, (int)frame.origin.y);
     if (valid_size(frame.size)) SDL_SetWindowSize(native_window(window), (int)frame.size.width, (int)frame.size.height);
 }
@@ -315,6 +357,11 @@ static TKPStatus sdl_display_info(size_t index, TKPDisplayInfo *info) {
     const SDL_DisplayMode *mode = SDL_GetCurrentDisplayMode(id);
     info->frame = (TKPRect){ { bounds.x, bounds.y }, { bounds.w, bounds.h } };
     info->scale = SDL_GetDisplayContentScale(id);
+#ifdef __ANDROID__
+    if (info->scale <= 0) info->scale = 1;
+    info->frame.origin.x /= info->scale; info->frame.origin.y /= info->scale;
+    info->frame.size.width /= info->scale; info->frame.size.height /= info->scale;
+#endif
     info->refreshRate = mode && mode->refresh_rate > 0 ? mode->refresh_rate : 60;
     return kTKPStatusSuccess;
 }
@@ -335,6 +382,9 @@ static void sdl_text_begin(TKPWindowRef window) {
 }
 static void sdl_text_end(TKPWindowRef window) { SDL_StopTextInput(native_window(window)); }
 static void sdl_text_caret(TKPWindowRef window, TKPRect caret) {
+    double scale = sdl_coordinate_scale(native_window(window));
+    caret.origin.x *= scale; caret.origin.y *= scale;
+    caret.size.width *= scale; caret.size.height *= scale;
     SDL_Rect rect = { (int)caret.origin.x, (int)caret.origin.y, (int)caret.size.width, (int)caret.size.height };
     SDL_SetTextInputArea(native_window(window), &rect, 0);
 }

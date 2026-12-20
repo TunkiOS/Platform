@@ -7,12 +7,17 @@ import PackageDescription
 //   TunkiPlatform       the Swift layer over a platform library's table
 //   TunkiPlatformSDL    the shared SDL3 platform library (enable the SDL trait)
 //   TunkiPlatformLinux  the Linux platform library (enable the Linux trait)
+//   TunkiPlatformAndroid the Android platform library (enable the Android trait)
 //   TunkiPlatformDarwin the Darwin platform library (enable the Darwin trait)
 //   TunkiPlatformPOSIX  the POSIX platform library, built as a dynamic library
 //                       (libTunkiPlatformPOSIX.so, .dylib) for a loader to open
 //
 // `swift run tkp-swift-tests <path to the dynamic library>` runs the Swift
 // tests against it; Scripts/test-platform.sh also runs the C ones.
+// Java and Android Native have their own deployment/version constraints. Keep
+// their graph out of ordinary desktop and WebAssembly package resolutions.
+// Scripts/build-android.sh sets TKP_ANDROID when cross-building this provider.
+let androidBuild = Context.environment["TKP_ANDROID"] == "1"
 let package = Package(
     name: "TunkiPlatform",
     platforms: [.macOS(.v13), .iOS(.v16)],
@@ -22,6 +27,7 @@ let package = Package(
         .library(name: "TunkiPlatformPOSIX", type: .dynamic, targets: ["TunkiPlatformPOSIX"]),
         .library(name: "TunkiPlatformSDL", type: .dynamic, targets: ["TunkiPlatformSDL"]),
         .library(name: "TunkiPlatformLinux", type: .dynamic, targets: ["TunkiPlatformLinux"]),
+        .library(name: "TunkiPlatformAndroid", type: .dynamic, targets: ["TunkiPlatformAndroid"]),
         .library(name: "TunkiPlatformDarwin", type: .dynamic, targets: ["TunkiPlatformDarwin"]),
     ],
     traits: [
@@ -29,6 +35,12 @@ let package = Package(
         .trait(name: "LinuxCore", description: "Linux headless core and POSIX services"),
         .trait(name: "SDL", description: "Shared native windows, display, audio and input via SDL3"),
         .trait(name: "DBus", description: "Linux desktop services via Swift DBus", enabledTraits: ["LinuxCore"]),
+        .trait(name: "Android", description: "Android application PAL", enabledTraits: ["AndroidCore", "AndroidWiFi", "AndroidBluetooth", "AndroidMedia", "AndroidServices"]),
+        .trait(name: "AndroidCore", description: "Android Activity and SDL3 integration", enabledTraits: ["SDL"]),
+        .trait(name: "AndroidWiFi", description: "Android Wi-Fi via SwiftJava", enabledTraits: ["AndroidCore"]),
+        .trait(name: "AndroidBluetooth", description: "Android Bluetooth via SwiftJava", enabledTraits: ["AndroidCore"]),
+        .trait(name: "AndroidMedia", description: "Android NDK audio and media", enabledTraits: ["AndroidCore"]),
+        .trait(name: "AndroidServices", description: "Android system services", enabledTraits: ["AndroidCore"]),
         .trait(name: "Darwin", description: "Darwin desktop backend", enabledTraits: ["DarwinSDL", "DarwinWiFi", "DarwinBluetooth", "DarwinDesktop", "DarwinSecrets"]),
         .trait(name: "DarwinCore", description: "Darwin POSIX loop and storage"),
         .trait(name: "DarwinSDL", description: "Darwin windowing, audio and input via SDL3", enabledTraits: ["DarwinCore", "SDL"]),
@@ -45,7 +57,7 @@ let package = Package(
         .target(
             name: "CTKP",
             path: ".",
-            exclude: ["Backend", "Darwin", "Linux", "Posix", "Swift", "Tests", "Scripts", "cmake", "CMakeLists.txt", "Dockerfile", ".dockerignore", "README.md", "LICENSE", ".github"],
+            exclude: ["Android", "Backend", "Darwin", "Linux", "Posix", "Swift", "Tests", "Scripts", "cmake", "CMakeLists.txt", "Dockerfile", ".dockerignore", "README.md", "LICENSE", ".github"],
             sources: ["Loader"],
             publicHeadersPath: "include"
         ),
@@ -91,6 +103,27 @@ let package = Package(
             path: "Linux/Swift"
         ),
         .target(
+            name: "TKPAndroidCore",
+            dependencies: ["CTKP", "TKPBackendCore", .target(name: "CSDL3", condition: .when(platforms: [.android], traits: ["AndroidCore"]))],
+            path: "Android/Core",
+            cSettings: [
+                .define("TKP_ANDROID_CORE", .when(platforms: [.android], traits: ["AndroidCore"])),
+                .define("TKP_ANDROID_MEDIA", .when(platforms: [.android], traits: ["AndroidMedia"])),
+                .define("TKP_ANDROID_SERVICES", .when(platforms: [.android], traits: ["AndroidServices"])),
+            ],
+            linkerSettings: [
+                .linkedLibrary("log", .when(platforms: [.android], traits: ["AndroidCore"])),
+                .linkedLibrary("android", .when(platforms: [.android], traits: ["AndroidCore"])),
+                .linkedLibrary("aaudio", .when(platforms: [.android], traits: ["AndroidMedia"])),
+                .linkedLibrary("mediandk", .when(platforms: [.android], traits: ["AndroidMedia"])),
+            ]
+        ),
+        .target(
+            name: "TunkiPlatformAndroid",
+            dependencies: ["CTKP", "TKPAndroidCore"],
+            path: "Android/Swift"
+        ),
+        .target(
             name: "TunkiPlatformDarwin",
             dependencies: ["CTKP", "TKPBackendCore"],
             path: "Darwin",
@@ -120,3 +153,44 @@ let package = Package(
     ],
     swiftLanguageModes: [.v5]
 )
+
+if androidBuild {
+    // The Android provider is a C ABI library, so it needs neither the
+    // consumer's Bluetooth package nor the Linux/Darwin providers. SwiftJava's
+    // macro dependencies currently resolve a different SwiftSyntax release.
+    let keep: Set<String> = ["CTKP", "TunkiPlatformPOSIX", "CSDL3", "TKPBackendCore", "TunkiPlatformSDL", "TKPAndroidCore", "TunkiPlatformAndroid"]
+    package.targets.removeAll { !keep.contains($0.name) }
+    package.products.removeAll { !keep.contains($0.name) }
+    package.dependencies.removeAll()
+    if let local = Context.environment["TKP_SWIFT_JAVA_PATH"] {
+        package.dependencies.append(.package(name: "swift-java", path: local))
+    } else {
+        package.dependencies.append(.package(url: "https://github.com/swiftlang/swift-java.git", revision: "ae8e7d7a9193b97021586fc8077791dd1626ad9b"))
+    }
+    if let local = Context.environment["TKP_ANDROID_NATIVE_PATH"] {
+        package.dependencies.append(.package(name: "swift-android-native", path: local))
+    } else {
+        package.dependencies.append(.package(url: "https://github.com/swift-android-sdk/swift-android-native.git", from: "2.1.0"))
+    }
+    if let target = package.targets.first(where: { $0.name == "TunkiPlatformAndroid" }) {
+        target.dependencies.append(contentsOf: [
+            .product(name: "SwiftJavaStatic", package: "swift-java", condition: .when(platforms: [.android], traits: ["AndroidCore"])),
+            .product(name: "AndroidContext", package: "swift-android-native", condition: .when(platforms: [.android], traits: ["AndroidCore"])),
+            .product(name: "AndroidLogging", package: "swift-android-native", condition: .when(platforms: [.android], traits: ["AndroidCore"])),
+            .product(name: "AndroidHardware", package: "swift-android-native", condition: .when(platforms: [.android], traits: ["AndroidServices"])),
+        ])
+    }
+}
+
+// The production CMake build selects exactly one provider and asks SwiftPM
+// to compile its Swift dependency graph into the canonical dynamic product.
+// Automatic/static library products (including SwiftJavaStatic) are linked
+// into that product; the separately named development products stay intact
+// in ordinary SwiftPM builds.
+if let selected = Context.environment["TKP_CMAKE_PROVIDER"] {
+    let providers = ["Linux": "TunkiPlatformLinux", "Android": "TunkiPlatformAndroid", "Darwin": "TunkiPlatformDarwin", "POSIX": "TunkiPlatformPOSIX"]
+    if let target = providers[selected], package.targets.contains(where: { $0.name == target }) {
+        package.products.removeAll { $0.name == "TunkiPlatform" }
+        package.products.append(.library(name: "TunkiPlatform", type: .dynamic, targets: [target]))
+    }
+}

@@ -32,6 +32,8 @@ typedef TKP_ENUM(int32_t, TKPPermission) {
     kTKPPermissionPhotos = 7,
     kTKPPermissionMotion = 8,
     kTKPPermissionLocalNetwork = 9,
+    /** Nearby wireless device discovery and connection, where separately required. */
+    kTKPPermissionNearbyWiFi = 10,
 };
 
 typedef TKP_ENUM(int32_t, TKPPermissionStatus) {
