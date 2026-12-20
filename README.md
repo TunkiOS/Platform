@@ -265,7 +265,7 @@ with an image-provisioned identity whose D-Bus policy permits the Shill and
 powerd methods, BlueZ or Floss operations, and directed Floss callback
 interfaces. Consult the board's existing policies instead of granting generic
 system-bus privileges. Configure Wayland's session socket access for that
-identity. A Crostini guest uses the Linux backend.
+identity. A Crostini guest can use the Linux backend or the ChromeOS file provider with `TKP_CHROMEOS_DEPLOYMENT=crostini`. The host URL broker is only used in native mode.
 
 CRAS owns the host audio hardware. R132 includes `cras/src/alsa_plugin/pcm_cras.c`
 and `ctl_cras.c`; build/install these plugins and configure the ALSA default
@@ -274,8 +274,11 @@ SDL's dummy test drivers do not validate the CRAS path. Use a Wayland-enabled
 SDL3 build with the image's supported GPU/EGL libraries.
 
 The files extension opens native paths and file URLs using the caller's
-file-system permissions (including file paths granted through a document
-portal). Persisting portal grants, media codecs and the separate TCP/mDNS
+file-system permissions (including Fusebox and document portal paths). The
+ChromeOS trait enables the shared persistent file grants and media catalog.
+Native mode uses the XDG/SDL picker and may use the authorized Ash URL broker;
+Crostini uses portals and its visible shared filesystem. Select individual
+Fusebox volumes for indexing. Media codecs and the separate TCP/mDNS
 extension require additional providers and are currently unavailable.
 
 Optional desktop functionality uses the freedesktop services that the image
