@@ -21,5 +21,7 @@ void TKPAndroidInstallHooks(const TKPAndroidHooks *hooks);
 void TKPAndroidWake(void);
 void TKPAndroidSetBackground(bool background);
 TKPPermissionStatus TKPAndroidPermission(TKPPermission permission);
+uint64_t TKPAndroidWindowIdentifier(TKPWindowRef window);
+TKPWindowRef TKPAndroidWindowForIdentifier(uint64_t id);
 void TKPAndroidSetNetworkAdvertisement(const TKPNetworkInterface *table);
 #endif
