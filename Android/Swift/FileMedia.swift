@@ -69,7 +69,7 @@ func extendAndroidFiles(_ value: inout TKPFilesInterface) {
               fileRequests[request] == nil else { return .invalid }
         let operation = operationPointer.pointee
         var fields: Fields = ["request": String(request), "operation": operation.operation.rawValue,
-                              "access": operation.access.rawValue, "limit": operation.limit]
+                              "access": operation.access.rawValue, "limit": operation.limit, "recursive": operation.recursive]
         if let source = reference(operation.source) { fields["source"] = source }
         if let destination = reference(operation.destination) { fields["destination"] = destination }
         if let name = text(operation.name) { fields["name"] = name }
