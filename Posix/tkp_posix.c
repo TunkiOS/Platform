@@ -1151,7 +1151,10 @@ const TKPMIDIInterface *tkp_posix_midi(const TKPInterface *platform);
 static const TKPInterface posix_interface;
 
 /* Display, storage, permissions, windowing and logging are built in; MIDI is present when ALSA is. There is no radio or Wi-Fi backend, so those extensions are absent. */
+#include "metal.inc"
+
 static const void *posix_extension(const char *name, uint32_t version) {
+    if (name && strcmp(name, kTKPMetalExtension) == 0 && version >= kTKPMetalVersion) return &metal_interface;
 #ifndef TKP_SDL
     if (name && version && strcmp(name, kTKPMonitorsExtension) == 0) return &monitors_interface;
     if (name && version && strcmp(name, kTKPScenesExtension) == 0) return &scenes_interface;
