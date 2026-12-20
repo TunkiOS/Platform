@@ -70,6 +70,9 @@ each its own table and header, and null when it has none:
 | `org.tunki.log` | `TKPLog.h` | Writing messages, by level, subsystem and category, to the system's own log (the unified log, the journal, syslog); emit only, with no reading back |
 | `org.tunki.midi` | `TKPMIDI.h` | The system's MIDI sources and destinations: receiving, sending, and endpoints a program creates for others to see; what Core MIDI is built on |
 | `org.tunki.permissions` | `TKPPermissions.h` | One place to ask for, and learn the answer to, a permission such as location, Bluetooth or notifications |
+| `org.tunki.files` | `TKPFiles.h` | User-selected file access, native provider grants and directory operations |
+| `org.tunki.media` | `TKPMedia.h` | Compressed media codecs, extractors and muxers |
+| `org.tunki.media-library` | `TKPMediaLibrary.h` | Authorized photo, video and music discovery, collections and mutations |
 
 Names are reverse-DNS so that a provider outside this project can add its
 own without colliding with ones added here later.
@@ -434,6 +437,33 @@ CMake PAL. Set `ANDROID_HOME`, `JAVA_HOME`, `SDL_JAVA_SOURCES`,
 SDL paths above. With `--device`, it installs and launches the test app on the
 selected adb device. The `TKPSmoke` logcat tag reports the outcome including
 window creation, storage, PCM output and an AAC codec/muxer/extractor roundtrip.
+
+## File and media library contracts
+
+Request `kTKPFilesVersion` for the original URL and descriptor interface.
+Request `kTKPFilesGrantsVersion` for the extended table, and inspect the
+returned table's version and size before calling its new members. The media
+library has its own optional extension, `kTKPMediaLibraryExtension`.
+
+Start a session with an application identity and its private storage path.
+The provider returns opaque grants and item references. Retain an eligible
+grant to reopen files across sessions. A catalog identifier identifies an
+asset within an application catalog. Opening an asset or a reference checks
+current access and returns an owned descriptor with its byte range. A path,
+URL or identifier alone does not convey authorization to a version 2 caller.
+An absent member or capability signals optional functionality.
+
+Requests have caller-chosen IDs unique among outstanding requests in one
+session. A successful submission copies its inputs and delivers one terminal
+completion on the event-pump thread, including cancellation and permission
+outcomes. A failed submission has no callback. Reply data stays valid during
+the callback. The consumer closes an opened descriptor with `close()`. Stop
+accepts no further submissions until the session starts again, and cancels
+outstanding work; continue pumping events until accepted requests complete.
+Queries use opaque pagination cursors and report a stale result if the
+catalog or access scope changed. An access failure must not expose cached
+asset information. Provider and item capability flags describe the supported
+operations; permissions and consent are evaluated when each operation runs.
 
 ## The C contract's rules
 
