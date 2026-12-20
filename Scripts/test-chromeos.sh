@@ -42,4 +42,8 @@ if [ "$(uname)" = Linux ]; then
     swift build --product TunkiPlatformChromeOS --traits ChromeOSCrostini
     guest=$(swift build --show-bin-path --traits ChromeOSCrostini)
     Scripts/test-file-provider.sh "$guest/libTunkiPlatformChromeOS.$suffix" guest
+    "${CC:-cc}" -Wall -Wextra -Werror -pthread -Iinclude $(pkg-config --cflags sdl3) \
+        Loader/tkp_loader.c Tests/sdl_scenes_tests.c -o .build/chromeos-tests/sdl_scenes_tests \
+        $(pkg-config --libs sdl3) ${dl[@]+"${dl[@]}"}
+    SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy .build/chromeos-tests/sdl_scenes_tests "$guest/libTunkiPlatformChromeOS.$suffix"
 fi
