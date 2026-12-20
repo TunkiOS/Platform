@@ -7,7 +7,7 @@ typedef enum {
     NativeIgnore, NativeConnect, NativeMTU, NativeServices, NativeCharacteristics,
     NativeRead, NativeWrite, NativeDescriptors, NativeSubscribe, NativeDisconnect, NativePublish,
     NativeInstanceServices, NativeInstanceIncluded, NativeInstanceCharacteristics, NativeInstanceDescriptors,
-    NativeInstanceRead, NativeInstanceWrite, NativeInstanceSubscribeDiscovery, NativeInstanceSubscribe,
+    NativeInstanceRead, NativeInstanceWrite, NativeInstanceSubscribeDiscovery, NativeInstanceSubscribe, NativeInstanceRSSI,
     NativeLocalPublish, NativeLocalUnpublish, NativeLocalNotify
 } NativeOperation;
 
