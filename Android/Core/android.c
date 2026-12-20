@@ -3,7 +3,7 @@
 #include "TKPLog.h"
 #include <string.h>
 #if defined(__ANDROID__) && defined(TKP_ANDROID_CORE)
-#include <SDL3/SDL.h>
+#include "windowing.h"
 #include <android/log.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -14,6 +14,10 @@
 static const TKPInterface *backend;
 static TKPInterface platform;
 static TKPAndroidHooks services;
+static TKPHost application_host;
+void TKPAndroidDeliverNativeEvent(const TKPEvent *event) {
+    if (application_host.deliverEvent) application_host.deliverEvent(application_host.context,event);
+}
 static pthread_once_t once = PTHREAD_ONCE_INIT;
 static atomic_bool active, stopping;
 
@@ -59,11 +63,14 @@ static const TKPLogInterface android_log_interface = { .size = sizeof(TKPLogInte
 
 static TKPStatus initialize(const TKPHost *host) {
     if (atomic_load(&active) || !services.initialize) return kTKPStatusUnavailable;
-    SDL_SetHint(SDL_HINT_ANDROID_BLOCK_ON_PAUSE, "0");
+    if (!host || host->size < sizeof *host || !host->deliverEvent) return kTKPStatusInvalid;
+    application_host = *host;
     TKPStatus status = backend->initialize(host);
     if (status != kTKPStatusSuccess) return status;
-    status = services.initialize();
+    status = TKPAndroidWindowsInitialize();
     if (status != kTKPStatusSuccess) { backend->shutdown(); return status; }
+    status = services.initialize();
+    if (status != kTKPStatusSuccess) { TKPAndroidWindowsShutdown(); backend->shutdown(); return status; }
     atomic_store(&stopping, false);
     atomic_store(&active, true);
     return kTKPStatusSuccess;
@@ -77,14 +84,18 @@ static void shutdown(void) {
 #ifdef TKP_ANDROID_SERVICES
     TKPAndroidNetworkShutdown();
 #endif
+    TKPAndroidWindowsShutdown();
     if (services.shutdown) services.shutdown();
     backend->shutdown();
+    application_host = (TKPHost){0};
 }
 static size_t pump(double timeout) {
     if (!atomic_load(&active)) return 0;
-    size_t count = services.drain ? services.drain() : 0;
+    size_t count = TKPAndroidWindowsDrain();
+    if (services.drain) count += services.drain();
     count += backend->pumpEvents(count ? 0 : timeout);
     if (services.drain) count += services.drain();
+    count += TKPAndroidWindowsDrain();
     return count;
 }
 static void run(void) {
@@ -92,12 +103,6 @@ static void run(void) {
     while (atomic_load(&active) && !atomic_load(&stopping)) pump(-1);
 }
 static void stop(void) { atomic_store(&stopping, true); if (backend) backend->stop(); }
-static void *window_surface(TKPWindowRef window, TKPSurfaceKind *kind) {
-    SDL_Window *native = backend->windowNativeSurface(window, NULL);
-    void *surface = native ? SDL_GetPointerProperty(SDL_GetWindowProperties(native), SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, NULL) : NULL;
-    if (kind) *kind = surface ? kTKPSurfaceAndroid : kTKPSurfaceNone;
-    return surface;
-}
 static const void *extension(const char *name, uint32_t version) {
     if (!name || version == 0) return NULL;
     if (!strcmp(name, kTKPLogExtension)) return &android_log_interface;
@@ -113,7 +118,8 @@ static const void *extension(const char *name, uint32_t version) {
     const void *result = services.extension ? services.extension(name, version) : NULL;
     if (result) return result;
     if (!strcmp(name, kTKPPermissionsExtension) || !strcmp(name, "org.tunki.midi")) return NULL;
-    return backend->extension(name, version);
+    result = TKPAndroidWindowsExtension(name, version);
+    return result ? result : backend->extension(name, version);
 }
 static void configure(void) {
     backend = TKPBackendGetInterface(kTKPVersion);
@@ -124,7 +130,7 @@ static void configure(void) {
     platform.pumpEvents = pump;
     platform.run = run;
     platform.stop = stop;
-    platform.windowNativeSurface = window_surface;
+    TKPAndroidWindowsConfigure(&platform);
     platform.log = android_log;
     platform.extension = extension;
 }
