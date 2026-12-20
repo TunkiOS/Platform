@@ -169,7 +169,8 @@ private func openReference(_ reference: Reference, mode: TKPFileMode, output: Un
 }
 
 private func legacyReference(_ url: String, store: GrantStore) throws -> Reference {
-    let path = try filePath(url)
+    let raw = try filePath(url)
+    let path = (try? canonicalPath(raw)) ?? raw
     for grant in try store.all() {
         let reference = grant.reference(path)
         if (try? grant.verify(reference.url)) != nil { return reference }
@@ -212,6 +213,7 @@ private let filesTable: UnsafePointer<TKPFilesInterface> = {
     value.size = UInt32(MemoryLayout<TKPFilesInterface>.size)
     value.version = UInt32(kTKPFilesVersion)
     value.start = { application, directory in
+        CallbackQueue.shared.start()
         guard let core = SharedFileCatalog.core, let application = string(application), let directory = string(directory),
               SharedFileCatalog.fileSession == nil else { return .invalid }
         do { SharedFileCatalog.fileSession = try FileSession(core: core, application: application, directory: directory); return .success }
