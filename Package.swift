@@ -197,7 +197,7 @@ let package = Package(
             ],
             linkerSettings: [
                 .unsafeFlags(["-Xlinker", "-exported_symbol", "-Xlinker", "_TKPGetInterface"], .when(platforms: [.macOS])),
-                .linkedFramework("CoreFoundation", .when(platforms: [.macOS], traits: ["DarwinDesktop"])),
+                .linkedFramework("CoreFoundation", .when(platforms: [.macOS], traits: ["DarwinDesktop", "DarwinBluetooth"])),
                 .linkedFramework("IOKit", .when(platforms: [.macOS], traits: ["DarwinDesktop"])),
                 .linkedFramework("CoreFoundation", .when(platforms: [.macOS], traits: ["DarwinSecrets"])),
                 .linkedFramework("Security", .when(platforms: [.macOS], traits: ["DarwinSecrets"])),
