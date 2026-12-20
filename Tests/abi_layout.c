@@ -12,6 +12,7 @@
 #include "TKPLog.h"
 #include "TKPFiles.h"
 #include "TKPMedia.h"
+#include "TKPMediaLibrary.h"
 #include "TKPNetwork.h"
 #include "TKPPermissions.h"
 #include "TKPSecrets.h"
@@ -42,6 +43,23 @@ BEGINS_WITH_SIZE(TKPStorageInterface);
 BEGINS_WITH_SIZE(TKPBluetoothHandler);
 BEGINS_WITH_SIZE(TKPFilesInterface);
 BEGINS_WITH_SIZE(TKPFileDescriptor);
+BEGINS_WITH_SIZE(TKPFileReference);
+BEGINS_WITH_SIZE(TKPFileInfo);
+BEGINS_WITH_SIZE(TKPFilePickerRequest);
+BEGINS_WITH_SIZE(TKPFileRequest);
+BEGINS_WITH_SIZE(TKPFileReply);
+BEGINS_WITH_SIZE(TKPMediaMetadata);
+BEGINS_WITH_SIZE(TKPMediaAsset);
+BEGINS_WITH_SIZE(TKPMediaCollection);
+BEGINS_WITH_SIZE(TKPMediaQuery);
+BEGINS_WITH_SIZE(TKPMediaLibraryRequest);
+BEGINS_WITH_SIZE(TKPMediaLibraryReply);
+BEGINS_WITH_SIZE(TKPMediaLibraryHandler);
+BEGINS_WITH_SIZE(TKPMediaLibraryInterface);
+/* The file grants table begins immediately after the original v1 table. */
+_Static_assert(offsetof(TKPFilesInterface, start) == 8 + 3 * sizeof(void *), "file v1 prefix is unchanged");
+_Static_assert(sizeof(TKPAccessResult) == 4 && sizeof(TKPFileAccess) == 4 &&
+               sizeof(TKPMediaKinds) == 4 && sizeof(TKPMediaLibraryCapabilities) == 4, "file and media enumerations are 32 bits");
 BEGINS_WITH_SIZE(TKPMediaInterface);
 BEGINS_WITH_SIZE(TKPMediaFormat);
 BEGINS_WITH_SIZE(TKPMediaPacket);
@@ -80,6 +98,8 @@ BEGINS_WITH_SIZE(TKPNetworkInterface);
 /* A table's second member is its version, also 32 bits. */
 #define VERSION_SECOND(type) _Static_assert(offsetof(type, version) == 4, #type " has its version second")
 VERSION_SECOND(TKPInterface);
+VERSION_SECOND(TKPFilesInterface);
+VERSION_SECOND(TKPMediaLibraryInterface);
 VERSION_SECOND(TKPDisplayInterface);
 VERSION_SECOND(TKPStorageInterface);
 VERSION_SECOND(TKPBluetoothInterface);
