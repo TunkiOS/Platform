@@ -1,7 +1,7 @@
 #if FileAccess
 import CTKP
 #if os(Linux) && SDL
-import CSDL3
+import CTKPSDL3
 #endif
 
 @_cdecl("TKPSharedFileCatalogConfigure")
