@@ -17,7 +17,6 @@ typedef struct TKPLinuxExtensions {
     const TKPWiFiInterface *wifi;
     const TKPWiFiInterface *wifiJoinModes;
     const TKPBluetoothInterface *bluetooth;
-    const TKPBluetoothInterface *bluetoothPublish;
     const TKPSecretsInterface *secrets;
     const TKPFilesInterface *files;
     const TKPLocationInterface *location;
