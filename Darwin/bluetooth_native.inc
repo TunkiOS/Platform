@@ -532,6 +532,12 @@ static void native_event(CFTypeRef payload) {
         if (device) native_drop_device(device, kTKPStatusUnavailable);
         return;
     }
+    fields = native_get(payload, CFSTR("databaseChanged"));
+    if (fields) {
+        NativeDevice *device = native_find_connection(native_get(fields, CFSTR("connection")));
+        if (device) native_instance_invalidate(device);
+        return;
+    }
     fields = native_get(payload, CFSTR("value"));
     if (fields) {
         NativeDevice *device = native_find_connection(native_get(fields, CFSTR("connection")));
