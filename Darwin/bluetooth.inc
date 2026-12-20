@@ -380,5 +380,5 @@ static const TKPBluetoothInterface darwin_bluetooth = {
     .setServerHandler = bluetooth_set_server_handler, .publishServices = bluetooth_publish,
     .unpublishServices = native_unpublish, .startAdvertising = native_advertise, .stopAdvertising = bluetooth_stop_advertising,
     .notify = native_notify, .publishServicesAsync = bluetooth_publish_async,
-    .gattClient = &darwin_gatt_client, .gattServer = &darwin_gatt_server,
+    .gattClient = &darwin_gatt_client, .gattServer = &darwin_gatt_server, .l2cap = &darwin_l2cap,
 };
