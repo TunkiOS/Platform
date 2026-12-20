@@ -65,7 +65,7 @@ static TKPPermissionStatus darwin_permission_status(TKPPermission permission) {
     if (permission == kTKPPermissionNotifications) return kTKPPermissionStatusUnsupported;
 #ifdef TKP_DARWIN_BLUETOOTH
     if (permission == kTKPPermissionBluetooth)
-        return geteuid() == 0 ? kTKPPermissionStatusAllowed : kTKPPermissionStatusDenied;
+        return bluetooth_native || geteuid() == 0 ? kTKPPermissionStatusAllowed : kTKPPermissionStatusDenied;
 #endif
     return base_permissions->status(permission);
 }
