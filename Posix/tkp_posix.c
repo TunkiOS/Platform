@@ -1160,7 +1160,7 @@ static void windowing_accept_drag(TKPWindowRef window, TKPDragOperations operati
 #elif defined(TKP_WAYLAND)
 #include "../Backend/Wayland/wayland_monitors.inc"
 #endif
-#if defined(TKP_SCENE_MODEL) && !defined(TKP_XRANDR) && !defined(TKP_WLR)
+#if defined(TKP_SCENE_MODEL) && !defined(TKP_XRANDR) && !defined(TKP_WLR) && !defined(TKP_SERVICE_MONITORS)
 static bool monitor_available(TKPMonitorID monitor) { return monitor_known(monitor); }
 #endif
 #ifdef TKP_SCENE_MODEL
