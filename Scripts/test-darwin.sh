@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 mkdir -p .build/darwin-tests
 cc=${CC:-cc}
 "$cc" -Wall -Wextra -Werror -Iinclude Tests/darwin_wifi_tests.c -o .build/darwin-tests/wifi
-"$cc" -Wall -Wextra -Werror -fblocks -Iinclude Tests/darwin_bluetooth_tests.c -o .build/darwin-tests/bluetooth
+"$cc" -Wall -Wextra -Werror -fblocks -Iinclude Tests/darwin_bluetooth_tests.c -framework CoreFoundation -o .build/darwin-tests/bluetooth
 .build/darwin-tests/bluetooth
 .build/darwin-tests/wifi
 "$cc" -Wall -Wextra -Werror -Iinclude Loader/tkp_loader.c Tests/darwin_tests.c -o .build/darwin-tests/core
