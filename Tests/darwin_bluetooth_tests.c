@@ -171,6 +171,10 @@ static const char *native_central = "22:33:44:55:66:77/public";
 static CFStringRef client_link, server_link;
 static unsigned native_discovered, native_connected, native_services, native_characteristics, native_values, native_writes;
 static unsigned native_published_count, native_read_count, native_write_count, native_subscribed, native_notify_count, native_responses;
+static bool instance_test, instance_server_test;
+static unsigned instance_published, instance_unpublished, instance_server_reads, instance_server_writes, instance_server_subscribed, instance_notified;
+static TKPGATTAttributeID instance_services[2], instance_characteristics[2], instance_descriptor;
+static unsigned instances_discovered, instance_values, instance_writes, instance_notifications, instance_read_errors;
 
 static CFMutableDictionaryRef mock_entry(const char *uuid, uint16_t handle, uint16_t end, bool characteristic) {
     CFMutableDictionaryRef entry = native_dictionary();
@@ -193,13 +197,16 @@ static void mock_emit(MockConnection *peer, uint64_t id, CFStringRef type, CFTyp
         else { CFRelease(body); body = (CFMutableDictionaryRef)CFRetain(fields); }
     }
     CFMutableDictionaryRef payload = native_dictionary();
-    CFDictionarySetValue(payload, type, body);
+    bool failed = CFEqual(type, CFSTR("error"));
+    if (failed) { CFRelease(payload); payload = (CFMutableDictionaryRef)CFRetain(body); }
+    else CFDictionarySetValue(payload, type, body);
     CFDataRef data = CFPropertyListCreateData(kCFAllocatorDefault, payload, kCFPropertyListBinaryFormat_v1_0, 0, NULL);
     CHECK(data);
     xpc_object_t message = xpc_dictionary_create(NULL, NULL, 0);
     xpc_dictionary_set_uint64(message, "version", 1);
     xpc_dictionary_set_uint64(message, "request", id);
     xpc_dictionary_set_bool(message, "event", !id);
+    xpc_dictionary_set_bool(message, "failed", failed);
     xpc_dictionary_set_data(message, "payload", CFDataGetBytePtr(data), (size_t)CFDataGetLength(data));
     peer->handler(message);
     xpc_release(message); CFRelease(data); CFRelease(payload); CFRelease(body);
@@ -248,28 +255,52 @@ static void mock_native_request(MockConnection *peer, xpc_object_t message) {
     } else if (native_get(request, CFSTR("discoverServices")) || native_get(request, CFSTR("discoverCharacteristics"))) {
         bool chars = native_get(request, CFSTR("discoverCharacteristics")) != NULL;
         CFMutableDictionaryRef entry = mock_entry(chars ? "2A37" : "180D", chars ? 3 : 1, 4, chars);
-        CFArrayRef array = CFArrayCreate(NULL, (const void **)&entry, 1, &kCFTypeArrayCallBacks);
+        CFMutableArrayRef array = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+        CFArrayAppendValue(array, entry);
+        if (instance_test) {
+            CFMutableDictionaryRef second = mock_entry(chars ? "2A37" : "180D", chars ? 7 : 5, 9, chars);
+            CFArrayAppendValue(array, second);
+            CFRelease(second);
+        }
         mock_emit(peer, id, chars ? CFSTR("characteristics") : CFSTR("services"), array, true);
         CFRelease(array); CFRelease(entry);
-    } else if (native_get(request, CFSTR("read"))) {
+    } else if ((fields = native_get(request, CFSTR("read")))) {
+        if (instance_test) {
+            CHECK(native_integer(native_get(fields, CFSTR("handle")), 0) == 8);
+            int64_t offset = native_integer(native_get(fields, CFSTR("offset")), 0);
+            if (offset == 3) {
+                CFMutableDictionaryRef error = native_dictionary();
+                native_put_string(error, CFSTR("domain"), "att");
+                native_put_integer(error, CFSTR("code"), 7);
+                mock_emit(peer, id, CFSTR("error"), error, false);
+                CFRelease(error); CFRelease(request); return;
+            }
+            CHECK(offset == 2);
+        }
         CFDataRef value = CFDataCreate(NULL, (const uint8_t[]){9,8,7}, 3);
         mock_emit(peer, id, CFSTR("data"), value, true); CFRelease(value);
     } else if ((fields = native_get(request, CFSTR("write")))) {
-        CHECK(native_integer(native_get(fields, CFSTR("handle")), 0) == 3);
+        CHECK(native_integer(native_get(fields, CFSTR("handle")), 0) == (instance_test ? 7 : 3));
         CHECK(CFDataGetLength(native_get(fields, CFSTR("value"))) == 3);
         mock_emit(peer, id, CFSTR("success"), NULL, false);
     } else if (native_get(request, CFSTR("discoverDescriptors"))) {
         CFMutableDictionaryRef descriptor = native_dictionary();
-        native_put_string(descriptor, CFSTR("uuid"), "2902"); native_put_integer(descriptor, CFSTR("handle"), 4);
-        CFArrayRef array = CFArrayCreate(NULL, (const void **)&descriptor, 1, &kCFTypeArrayCallBacks);
+        native_put_string(descriptor, CFSTR("uuid"), instance_test ? "2901" : "2902"); native_put_integer(descriptor, CFSTR("handle"), instance_test ? 8 : 4);
+        CFMutableArrayRef array = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+        CFArrayAppendValue(array, descriptor);
+        if (instance_test) {
+            CFMutableDictionaryRef cccd = native_dictionary();
+            native_put_string(cccd, CFSTR("uuid"), "2902"); native_put_integer(cccd, CFSTR("handle"), 9);
+            CFArrayAppendValue(array, cccd); CFRelease(cccd);
+        }
         mock_emit(peer, id, CFSTR("descriptors"), array, true); CFRelease(array); CFRelease(descriptor);
     } else if ((fields = native_get(request, CFSTR("subscribe")))) {
-        CHECK(native_integer(native_get(fields, CFSTR("descriptor")), 0) == 4);
+        CHECK(native_integer(native_get(fields, CFSTR("descriptor")), 0) == (instance_test ? 9 : 4));
         CHECK(native_get(fields, CFSTR("notifications")) == kCFBooleanTrue);
         mock_emit(peer, id, CFSTR("success"), NULL, false);
         CFMutableDictionaryRef update = native_dictionary();
         CFDictionarySetValue(update, CFSTR("connection"), client_link);
-        native_put_integer(update, CFSTR("handle"), 3); native_put_bytes(update, CFSTR("data"), (const uint8_t[]){9,8,7}, 3);
+        native_put_integer(update, CFSTR("handle"), instance_test ? 7 : 3); native_put_bytes(update, CFSTR("data"), (const uint8_t[]){9,8,7}, 3);
         mock_emit(peer, 0, CFSTR("value"), update, false); CFRelease(update);
     } else if ((fields = native_get(request, CFSTR("publish")))) {
         CHECK(native_count(native_get(native_get(fields, CFSTR("service")), CFSTR("characteristics"))) == 1);
@@ -279,6 +310,19 @@ static void mock_native_request(MockConnection *peer, xpc_object_t message) {
         CFNumberRef number = CFNumberCreate(NULL, kCFNumberIntType, &value);
         CFArrayRef array = CFArrayCreate(NULL, (const void **)&number, 1, &kCFTypeArrayCallBacks);
         CFDictionarySetValue(registration, CFSTR("characteristics"), array);
+        if (instance_server_test) {
+            CFTypeRef characteristics = native_get(native_get(fields, CFSTR("service")), CFSTR("characteristics"));
+            CFTypeRef definition = CFArrayGetValueAtIndex(characteristics, 0);
+            CHECK(native_count(native_get(definition, CFSTR("descriptors"))) == 1);
+            int descriptorValue = 13, cccdValue = 14;
+            CFNumberRef descriptor = CFNumberCreate(NULL, kCFNumberIntType, &descriptorValue);
+            CFNumberRef cccd = CFNumberCreate(NULL, kCFNumberIntType, &cccdValue);
+            const void *items[] = {descriptor, cccd};
+            CFArrayRef descriptors = CFArrayCreate(NULL, items, 2, &kCFTypeArrayCallBacks);
+            CFArrayRef sets = CFArrayCreate(NULL, (const void **)&descriptors, 1, &kCFTypeArrayCallBacks);
+            CFDictionarySetValue(registration, CFSTR("descriptors"), sets);
+            CFRelease(sets); CFRelease(descriptors); CFRelease(descriptor); CFRelease(cccd);
+        }
         mock_emit(peer, id, CFSTR("registration"), registration, true);
         CFRelease(array); CFRelease(number); CFRelease(registration);
     } else if ((fields = native_get(request, CFSTR("advertise")))) {
@@ -289,14 +333,18 @@ static void mock_native_request(MockConnection *peer, xpc_object_t message) {
         CFMutableDictionaryRef event = native_dictionary();
         native_put_string(event, CFSTR("peer"), native_central);
         native_put_string(event, CFSTR("transaction"), "00000000-0000-4000-8000-000000000003");
-        native_put_integer(event, CFSTR("handle"), 12);
+        native_put_integer(event, CFSTR("handle"), instance_server_test ? 13 : 12);
+        native_put_integer(event, CFSTR("offset"), 1);
+        native_put_integer(event, CFSTR("maximumLength"), 64);
         mock_emit(peer, 0, CFSTR("serverRead"), event, false);
+        if (instance_server_test) native_put_string(event, CFSTR("transaction"), "00000000-0000-4000-8000-000000000004");
         CFMutableDictionaryRef written = native_dictionary();
         native_put_integer(written, CFSTR("handle"), 12); native_put_bytes(written, CFSTR("value"), (const uint8_t[]){1,2,3}, 3);
         CFArrayRef array = CFArrayCreate(NULL, (const void **)&written, 1, &kCFTypeArrayCallBacks);
         CFDictionarySetValue(event, CFSTR("writes"), array);
         mock_emit(peer, 0, CFSTR("serverWrite"), event, false);
         native_put_integer(event, CFSTR("configuration"), 1);
+        native_put_integer(event, CFSTR("handle"), 12);
         mock_emit(peer, 0, CFSTR("subscription"), event, false);
         CFRelease(array); CFRelease(written); CFRelease(event);
     } else if ((fields = native_get(request, CFSTR("respond")))) {
@@ -348,6 +396,131 @@ static bool native_server_write_callback(void *context, const char *peer, const 
 static void native_subscription_callback(void *context, const char *peer, const char *characteristic, bool subscribed) {
     (void)context; CHECK(!strcmp(peer,native_central) && !strcmp(characteristic,"2A37") && subscribed); native_subscribed++;
 }
+static void instance_discovered(void *context, uint64_t token, const char *peer, TKPGATTAttributeID parent,
+                                TKPGATTAttributeKind kind, const TKPGATTAttributeInstance *attributes, size_t count, TKPGATTResult result) {
+    (void)context;
+    CHECK(!strcmp(peer, native_peer) && result.status == kTKPStatusSuccess);
+    if (token == 10) {
+        CHECK(kind == kTKPGATTServiceInstance && count == 2 && parent == 0);
+        CHECK(!strcmp(attributes[0].uuid, attributes[1].uuid));
+        instance_services[0] = attributes[0].identifier; instance_services[1] = attributes[1].identifier;
+        CHECK(instance_services[0] != instance_services[1]);
+    } else if (token == 11) {
+        CHECK(kind == kTKPGATTCharacteristicInstance && count == 2 && parent == instance_services[1]);
+        CHECK(!strcmp(attributes[0].uuid, attributes[1].uuid));
+        instance_characteristics[0] = attributes[0].identifier; instance_characteristics[1] = attributes[1].identifier;
+        CHECK(instance_characteristics[0] != instance_characteristics[1]);
+    } else {
+        CHECK(token == 12 && kind == kTKPGATTDescriptorInstance && count == 2 && parent == instance_characteristics[1]);
+        instance_descriptor = attributes[0].identifier;
+    }
+    instances_discovered++;
+}
+static void instance_value(void *context, uint64_t token, const char *peer, TKPGATTAttributeID attribute,
+                           const uint8_t *value, size_t length, TKPGATTResult result) {
+    (void)context;
+    CHECK(!strcmp(peer, native_peer));
+    if (token == 16) {
+        CHECK(attribute == instance_descriptor && result.status == kTKPStatusUnavailable && result.domain && !strcmp(result.domain, "att") && result.code == 7 && length == 0);
+        instance_read_errors++;
+        return;
+    }
+    CHECK((token == 13 && attribute == instance_descriptor) || (token == 0 && attribute == instance_characteristics[1]));
+    CHECK(result.status == kTKPStatusSuccess && length == 3 && value[0] == 9);
+    instance_values++;
+}
+static void instance_notification(void *context, uint64_t token, const char *peer, TKPGATTAttributeID attribute, bool enabled, TKPGATTResult result) {
+    (void)context;
+    CHECK(token == 15 && !strcmp(peer, native_peer) && attribute == instance_characteristics[1] && enabled && result.status == kTKPStatusSuccess);
+    instance_notifications++;
+}
+static void instance_written(void *context, uint64_t token, const char *peer, TKPGATTAttributeID attribute, TKPGATTResult result) {
+    (void)context;
+    CHECK(token == 14 && !strcmp(peer, native_peer) && attribute == instance_characteristics[1] && result.status == kTKPStatusSuccess);
+    instance_writes++;
+}
+
+static void test_instances(void) {
+    instance_test = true;
+    const TKPGATTClientInterface *gatt = darwin_bluetooth.gattClient;
+    CHECK(darwin_bluetooth.version == kTKPBluetoothInstanceVersion && gatt);
+    TKPGATTClientHandler handler = {.size = sizeof handler, .discovered = instance_discovered,
+                                    .valueUpdated = instance_value, .writeFinished = instance_written, .notificationsChanged = instance_notification};
+    gatt->setHandler(&handler);
+    CHECK(gatt->discoverServices(10, native_peer, true) == kTKPStatusSuccess); pump_until(&instances_discovered, 1);
+    CHECK(gatt->discoverCharacteristics(11, native_peer, instance_services[1]) == kTKPStatusSuccess); pump_until(&instances_discovered, 2);
+    CHECK(gatt->discoverDescriptors(12, native_peer, instance_characteristics[1]) == kTKPStatusSuccess); pump_until(&instances_discovered, 3);
+    CHECK(gatt->read(13, native_peer, instance_descriptor, 2) == kTKPStatusSuccess); pump_until(&instance_values, 1);
+    CHECK(gatt->write(14, native_peer, instance_characteristics[1], 0, (const uint8_t[]){1,2,3}, 3, true) == kTKPStatusSuccess); pump_until(&instance_writes, 1);
+    CHECK(gatt->setNotifications(15, native_peer, instance_characteristics[1], true) == kTKPStatusSuccess);
+    pump_until(&instance_notifications, 1); pump_until(&instance_values, 2);
+    CHECK(gatt->read(16, native_peer, instance_descriptor, 3) == kTKPStatusSuccess); pump_until(&instance_read_errors, 1);
+    CHECK(gatt->read(17, native_peer, instance_descriptor ^ (1ULL << 16), 0) == kTKPStatusStale);
+    gatt->setHandler(NULL);
+    instance_test = false;
+}
+
+static void instance_published_callback(void *context, uint64_t token, TKPGATTAttributeID service, TKPGATTResult result) {
+    (void)context;
+    CHECK(token == 20 && service == 100 && result.status == kTKPStatusSuccess);
+    instance_published++;
+}
+static void instance_unpublished_callback(void *context, uint64_t token, TKPGATTAttributeID service, TKPGATTResult result) {
+    (void)context;
+    CHECK(token == 22 && service == 100 && result.status == kTKPStatusSuccess);
+    instance_unpublished++;
+}
+static void instance_server_read(void *context, const char *transaction, const char *central, TKPGATTAttributeID attribute, uint16_t offset, size_t maximumLength) {
+    (void)context;
+    CHECK(!strcmp(central, native_central) && attribute == 102 && offset == 1 && maximumLength == 64);
+    CHECK(darwin_bluetooth.gattServer->respond(transaction, 0, (const uint8_t[]){1,2,3}, 3) == kTKPStatusSuccess);
+    CHECK(darwin_bluetooth.gattServer->respond(transaction, 0, NULL, 0) == kTKPStatusStale);
+    instance_server_reads++;
+}
+static void instance_server_write(void *context, const char *transaction, const char *central, const TKPGATTLocalWrite *writes, size_t count, bool prepared) {
+    (void)context; (void)prepared;
+    CHECK(!strcmp(central, native_central) && count == 1 && writes[0].attribute == 101 && writes[0].length == 3 && writes[0].value[0] == 1);
+    CHECK(darwin_bluetooth.gattServer->respond(transaction, 0, NULL, 0) == kTKPStatusSuccess);
+    instance_server_writes++;
+}
+static void instance_server_subscription(void *context, const char *central, TKPGATTAttributeID attribute, uint16_t configuration) {
+    (void)context;
+    CHECK(!strcmp(central, native_central) && attribute == 101 && configuration == 1);
+    instance_server_subscribed++;
+}
+static void instance_notification_callback(void *context, uint64_t token, const char *central, TKPGATTAttributeID characteristic, TKPGATTResult result) {
+    (void)context;
+    CHECK(token == 21 && !strcmp(central, native_central) && characteristic == 101 && result.status == kTKPStatusSuccess);
+    instance_notified++;
+}
+
+static void test_instance_server(void) {
+    instance_server_test = true;
+    const TKPGATTServerInterface *server = darwin_bluetooth.gattServer;
+    CHECK(server);
+    TKPGATTServerHandler handler = {.size = sizeof handler, .published = instance_published_callback,
+        .unpublished = instance_unpublished_callback, .read = instance_server_read, .write = instance_server_write,
+        .subscriptionChanged = instance_server_subscription, .notificationFinished = instance_notification_callback};
+    server->setHandler(&handler);
+    TKPGATTLocalAttribute descriptor = {.identifier = 102, .uuid = "2901", .permissions = kTKPGATTAttributeRead};
+    TKPGATTLocalCharacteristic characteristic = {.attribute = {.identifier = 101, .uuid = "2A37",
+        .permissions = kTKPGATTAttributeRead | kTKPGATTAttributeWrite}, .properties = kTKPGATTRead | kTKPGATTWrite | kTKPGATTNotify,
+        .descriptors = &descriptor, .descriptorCount = 1};
+    TKPGATTLocalService service = {.identifier = 100, .uuid = "180D", .primary = true, .characteristics = &characteristic, .characteristicCount = 1};
+    CHECK(server->publish(20, &service) == kTKPStatusSuccess);
+    CHECK(server->publish(20, &service) == kTKPStatusInvalid);
+    pump_until(&instance_published, 1);
+    const char *uuids[] = {"180D"};
+    CHECK(darwin_bluetooth.startAdvertising("Heartrate", uuids, 1) == kTKPStatusSuccess);
+    pump_until(&instance_server_subscribed, 1);
+    CHECK(instance_server_reads == 1 && instance_server_writes == 1);
+    CHECK(server->notify(21, native_central, 101, (const uint8_t[]){1,2,3}, 3) == kTKPStatusSuccess); pump_until(&instance_notified, 1);
+    CHECK(server->unpublish(22, 100) == kTKPStatusSuccess); pump_until(&instance_unpublished, 1);
+    CHECK(server->notify(23, native_central, 101, NULL, 0) == kTKPStatusStale);
+    server->setHandler(NULL);
+    instance_server_test = false;
+}
+
 static void test_native(void) {
     native_mode = true;
     client_link = CFSTR("00000000-0000-4000-8000-000000000001");
@@ -366,6 +539,7 @@ static void test_native(void) {
     CHECK(darwin_bluetooth.read(4,native_peer,"2A37") == kTKPStatusSuccess); pump_until(&native_values, 1);
     CHECK(darwin_bluetooth.write(5,native_peer,"2A37",(const uint8_t[]){1,2,3},3,true) == kTKPStatusSuccess); pump_until(&native_writes, 1);
     CHECK(darwin_bluetooth.setNotifications(native_peer,"2A37",true) == kTKPStatusSuccess); pump_until(&native_values, 2);
+    test_instances();
     TKPBluetoothServerHandler server = {.size=sizeof server,.read=native_read_callback,.write=native_server_write_callback,.subscriptionChanged=native_subscription_callback,.servicesPublished=native_published_callback};
     darwin_bluetooth.setServerHandler(&server);
     TKPGATTCharacteristic characteristic = {.uuid="2A37",.properties=kTKPGATTRead|kTKPGATTWrite|kTKPGATTNotify};
@@ -377,6 +551,7 @@ static void test_native(void) {
     dispatch_sync(mock_connection->queue, ^{});
     CHECK(native_responses == 2 && native_notify_count == 1);
     darwin_bluetooth.setServerHandler(NULL);
+    test_instance_server();
     darwin_bluetooth.setHandler(NULL);
     CHECK(!mock_connection && !timer_slot.active);
 }
