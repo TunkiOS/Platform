@@ -447,7 +447,7 @@ static void instance_invalidated(void *context, const char *peer) {
 static void test_instances(void) {
     instance_test = true;
     const TKPGATTClientInterface *gatt = darwin_bluetooth.gattClient;
-    CHECK(darwin_bluetooth.version == kTKPBluetoothInstanceVersion && gatt);
+    CHECK(darwin_bluetooth.version == kTKPBluetoothVersion && gatt);
     TKPGATTClientHandler handler = {.size = sizeof handler, .discovered = instance_discovered,
                                     .valueUpdated = instance_value, .writeFinished = instance_written, .notificationsChanged = instance_notification, .databaseInvalidated = instance_invalidated};
     gatt->setHandler(&handler);
