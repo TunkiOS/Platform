@@ -187,7 +187,11 @@ let package = Package(
         .target(
             name: "TunkiPlatformLinux",
             dependencies: ["CTKP", "TKPLinuxCore", "TKPLinuxDBus", .target(name: "TKPKScreen", condition: .when(platforms: [.linux], traits: ["KScreenMonitorConfiguration"])), .product(name: "DBus", package: "DBus", condition: .when(traits: ["DBus"])), .target(name: "TKPFileCatalog", condition: .when(traits: ["FileAccess"]))],
-            path: "Linux/Swift"
+            path: "Linux/Swift",
+            // The Swift runtime and libdispatch keep process-lifetime metadata
+            // and workers after PAL shutdown. Keep the ELF image resident when
+            // a C host closes its loader handle.
+            linkerSettings: [.unsafeFlags(["-Xlinker", "-z", "-Xlinker", "nodelete"], .when(platforms: [.linux]))]
         ),
         .target(
             name: "TKPAndroidCore",
@@ -214,7 +218,8 @@ let package = Package(
         .target(
             name: "TunkiPlatformChromeOS",
             dependencies: ["CTKP", "TKPLinuxCore", "TKPLinuxDBus", .target(name: "TKPKScreen", condition: .when(platforms: [.linux], traits: ["KScreenMonitorConfiguration"])), .product(name: "DBus", package: "DBus", condition: .when(traits: ["DBus"])), .target(name: "TKPFileCatalog", condition: .when(traits: ["FileAccess"]))],
-            path: "ChromeOS/Swift"
+            path: "ChromeOS/Swift",
+            linkerSettings: [.unsafeFlags(["-Xlinker", "-z", "-Xlinker", "nodelete"], .when(platforms: [.linux]))]
         ),
         .target(
             name: "TunkiPlatformDarwin",
