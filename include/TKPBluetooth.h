@@ -22,6 +22,7 @@ extern "C" {
 #define kTKPBluetoothExtension "org.tunki.bluetooth"
 #define kTKPBluetoothVersion 1
 #define kTKPBluetoothPublishVersion 2
+#define kTKPBluetoothInstanceVersion 3
 
 typedef TKP_ENUM(int32_t, TKPBluetoothState) {
     kTKPBluetoothStateUnknown = 0,
@@ -89,6 +90,125 @@ typedef struct TKPBluetoothServerHandler {
     void (*servicesPublished)(void *context, uint64_t request, TKPStatus status);
 } TKPBluetoothServerHandler;
 
+/** An opaque attribute instance scoped to the current connected peer and database. */
+typedef uint64_t TKPGATTAttributeID;
+
+typedef TKP_ENUM(uint8_t, TKPGATTAttributeKind) {
+    kTKPGATTServiceInstance = 1,
+    kTKPGATTCharacteristicInstance = 2,
+    kTKPGATTDescriptorInstance = 3,
+};
+
+/** The attribute's UUID is metadata; its instance ID is the operation target. */
+typedef struct TKPGATTAttributeInstance {
+    TKPGATTAttributeID identifier;
+    TKPGATTAttributeKind kind;
+    const char *uuid;
+    TKPGATTProperties properties;
+    bool primary;
+} TKPGATTAttributeInstance;
+
+/** A platform status and, when available, the native protocol error domain and code. */
+typedef struct TKPGATTResult {
+    TKPStatus status;
+    const char *domain;
+    int64_t code;
+} TKPGATTResult;
+
+/** Instance-aware GATT client events. All pointers are borrowed for the duration of the callback. */
+typedef struct TKPGATTClientHandler {
+    uint32_t size;
+    void *context;
+    void (*discovered)(void *context, uint64_t request, const char *device, TKPGATTAttributeID parent, TKPGATTAttributeKind kind, const TKPGATTAttributeInstance *attributes, size_t count, TKPGATTResult result);
+    void (*valueUpdated)(void *context, uint64_t request, const char *device, TKPGATTAttributeID attribute, const uint8_t *value, size_t length, TKPGATTResult result);
+    void (*writeFinished)(void *context, uint64_t request, const char *device, TKPGATTAttributeID attribute, TKPGATTResult result);
+    void (*notificationsChanged)(void *context, uint64_t request, const char *device, TKPGATTAttributeID characteristic, bool enabled, TKPGATTResult result);
+    /** The peer's previous instance IDs are invalid and discovery must be repeated. */
+    void (*databaseInvalidated)(void *context, const char *device);
+} TKPGATTClientHandler;
+
+/** Instance-aware GATT client operations, available in Bluetooth interface version 3. */
+typedef struct TKPGATTClientInterface {
+    uint32_t size;
+    void (*setHandler)(const TKPGATTClientHandler *handler);
+    TKPStatus (*discoverServices)(uint64_t request, const char *device, bool primary);
+    TKPStatus (*discoverIncludedServices)(uint64_t request, const char *device, TKPGATTAttributeID service);
+    TKPStatus (*discoverCharacteristics)(uint64_t request, const char *device, TKPGATTAttributeID service);
+    TKPStatus (*discoverDescriptors)(uint64_t request, const char *device, TKPGATTAttributeID characteristic);
+    TKPStatus (*read)(uint64_t request, const char *device, TKPGATTAttributeID attribute, uint16_t offset);
+    TKPStatus (*write)(uint64_t request, const char *device, TKPGATTAttributeID attribute, uint16_t offset, const uint8_t *value, size_t length, bool withResponse);
+    TKPStatus (*setNotifications)(uint64_t request, const char *device, TKPGATTAttributeID characteristic, bool enabled);
+} TKPGATTClientInterface;
+
+/** Attribute permissions supported by the host's local GATT database. */
+typedef TKP_OPTIONS(uint8_t, TKPGATTAttributePermissions) {
+    kTKPGATTAttributeRead = 1 << 0,
+    kTKPGATTAttributeWrite = 1 << 1,
+    kTKPGATTAttributeReadEncrypted = 1 << 2,
+    kTKPGATTAttributeWriteEncrypted = 1 << 3,
+    kTKPGATTAttributeReadAuthenticated = 1 << 4,
+    kTKPGATTAttributeWriteAuthenticated = 1 << 5,
+    kTKPGATTAttributeAuthorized = 1 << 6,
+};
+
+/** A characteristic or descriptor's client-assigned, unique local identity. */
+typedef struct TKPGATTLocalAttribute {
+    TKPGATTAttributeID identifier;
+    const char *uuid;
+    TKPGATTAttributePermissions permissions;
+    const uint8_t *value;
+    size_t length;
+} TKPGATTLocalAttribute;
+
+typedef struct TKPGATTLocalCharacteristic {
+    TKPGATTLocalAttribute attribute;
+    TKPGATTProperties properties;
+    const TKPGATTLocalAttribute *descriptors;
+    size_t descriptorCount;
+} TKPGATTLocalCharacteristic;
+
+typedef struct TKPGATTLocalService {
+    TKPGATTAttributeID identifier;
+    const char *uuid;
+    bool primary;
+    const TKPGATTLocalCharacteristic *characteristics;
+    size_t characteristicCount;
+    /** IDs of services already published in this session. */
+    const TKPGATTAttributeID *includedServices;
+    size_t includedServiceCount;
+} TKPGATTLocalService;
+
+/** The complete resulting value of an attribute in an atomic remote write. */
+typedef struct TKPGATTLocalWrite {
+    TKPGATTAttributeID attribute;
+    const uint8_t *value;
+    size_t length;
+} TKPGATTLocalWrite;
+
+/** Asynchronous server requests. Transaction IDs remain valid until answered or expired. */
+typedef struct TKPGATTServerHandler {
+    uint32_t size;
+    void *context;
+    void (*published)(void *context, uint64_t request, TKPGATTAttributeID service, TKPGATTResult result);
+    void (*unpublished)(void *context, uint64_t request, TKPGATTAttributeID service, TKPGATTResult result);
+    void (*read)(void *context, const char *transaction, const char *central, TKPGATTAttributeID attribute, uint16_t offset, size_t maximumLength);
+    void (*write)(void *context, const char *transaction, const char *central, const TKPGATTLocalWrite *writes, size_t count, bool prepared);
+    void (*subscriptionChanged)(void *context, const char *central, TKPGATTAttributeID characteristic, uint16_t configuration);
+    void (*centralDisconnected)(void *context, const char *central);
+    void (*notificationFinished)(void *context, uint64_t request, const char *central, TKPGATTAttributeID characteristic, TKPGATTResult result);
+} TKPGATTServerHandler;
+
+/** Instance-aware local GATT services and deferred responses. */
+typedef struct TKPGATTServerInterface {
+    uint32_t size;
+    void (*setHandler)(const TKPGATTServerHandler *handler);
+    TKPStatus (*publish)(uint64_t request, const TKPGATTLocalService *service);
+    TKPStatus (*unpublish)(uint64_t request, TKPGATTAttributeID service);
+    TKPStatus (*respond)(const char *transaction, uint8_t status, const uint8_t *value, size_t length);
+    /** Notify a subscribed central, choosing the negotiated indication/notification mode. */
+    TKPStatus (*notify)(uint64_t request, const char *central, TKPGATTAttributeID characteristic, const uint8_t *value, size_t length);
+} TKPGATTServerInterface;
+
 typedef struct TKPBluetoothInterface {
     uint32_t size;
     uint32_t version;
@@ -124,6 +244,9 @@ typedef struct TKPBluetoothInterface {
     TKPStatus (*notify)(const char *characteristic, const uint8_t *value, size_t length);
     /** Version 2: publishes services and reports readiness to the server handler. */
     TKPStatus (*publishServicesAsync)(uint64_t request, const TKPGATTService *services, size_t count);
+    /** Version 3: optional instance-aware GATT client. */
+    const TKPGATTClientInterface *gattClient;
+    const TKPGATTServerInterface *gattServer;
 } TKPBluetoothInterface;
 
 #ifdef __cplusplus
