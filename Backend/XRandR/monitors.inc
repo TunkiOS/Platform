@@ -40,11 +40,15 @@ static void randr_monitors_dispose(randr_monitor *entries, size_t count) {
 
 /* Nontrivial RandR transforms and panning are owned by the existing desktop
  * until the PAL can preserve their full state in a transaction. */
+static bool randr_xwayland(void) {
+    int opcode, event, error;
+    return XQueryExtension(randr_display, "XWAYLAND", &opcode, &event, &error);
+}
+
 static bool randr_can_configure(const randr_state *state) {
     // Xwayland's RandR outputs describe the compositor's exposed desktop,
     // while monitor changes belong to the Wayland compositor itself.
-    int opcode, event, error;
-    if (XQueryExtension(randr_display, "XWAYLAND", &opcode, &event, &error))
+    if (randr_xwayland())
         return false;
     for (int i = 0; i < state->resources->noutput; ++i) {
         const XRROutputInfo *output = state->outputs[i];
