@@ -375,10 +375,20 @@ static size_t wlr_head_count(void) {
     return count;
 }
 static TKPMonitorCapabilities wlr_capabilities(const wlr_head *head) {
-    TKPMonitorCapabilities caps = kTKPMonitorCapabilityConfigurePosition | kTKPMonitorCapabilityConfigureScale |
-                                  kTKPMonitorCapabilityConfigureRotation | kTKPMonitorCapabilityTemporary;
-    if (head->modes)
-        caps |= kTKPMonitorCapabilityModes | kTKPMonitorCapabilityConfigureMode | kTKPMonitorCapabilityConfigureEnabled;
+    TKPMonitorCapabilities caps = kTKPMonitorCapabilityTemporary;
+    const char *desktop = getenv("XDG_CURRENT_DESKTOP");
+    // PureDarwin's Argon/neuswc advertises this protocol but its current
+    // implementation only changes modes; position, scale and transform are
+    // ignored and disabling an output is explicitly rejected.
+    bool argon = desktop && !strcmp(desktop, "Argon");
+    if (!argon)
+        caps |= kTKPMonitorCapabilityConfigurePosition | kTKPMonitorCapabilityConfigureScale |
+                kTKPMonitorCapabilityConfigureRotation;
+    if (head->modes) {
+        caps |= kTKPMonitorCapabilityModes | kTKPMonitorCapabilityConfigureMode;
+        if (!argon)
+            caps |= kTKPMonitorCapabilityConfigureEnabled;
+    }
     if (head->enabled)
         caps |= kTKPMonitorCapabilityPresentation | kTKPMonitorCapabilityInteractive;
     return caps;
@@ -723,10 +733,24 @@ static TKPMonitorResult wlr_configure(const TKPMonitorRequest *request, uint64_t
     result = wlr_send(desired, false);
     if (result != kTKPMonitorResultSuccess)
         goto finish;
+    wlr_applied = wlr_current_plan();
+    bool matches = wlr_applied != NULL;
+    for (size_t i = 0; matches && i < request->configurationCount; ++i) {
+        const TKPMonitorConfiguration *change = &request->configurations[i];
+        wlr_plan_item *actual = wlr_plan_find(wlr_applied, change->monitor);
+        wlr_plan_item *target = wlr_plan_find(desired, change->monitor);
+        matches = actual && target && actual->enabled == target->enabled;
+        if (matches && target->enabled) {
+            matches = (!(change->changes & kTKPMonitorCapabilityConfigureMode) || actual->mode == target->mode) &&
+                      (!(change->changes & kTKPMonitorCapabilityConfigurePosition) ||
+                       (actual->x == target->x && actual->y == target->y)) &&
+                      (!(change->changes & kTKPMonitorCapabilityConfigureScale) || actual->scale == target->scale) &&
+                      (!(change->changes & kTKPMonitorCapabilityConfigureRotation) || actual->transform == target->transform);
+        }
+    }
     wlr_saved = saved;
     saved = NULL;
-    wlr_applied = wlr_current_plan();
-    if (!wlr_applied || posix_timer_create(request->confirmationDuration > 0 ? request->confirmationDuration : 15,
+    if (!matches || posix_timer_create(request->confirmationDuration > 0 ? request->confirmationDuration : 15,
                                            false, wlr_timeout, NULL, &wlr_timer) != kTKPStatusSuccess) {
         (void)wlr_send(wlr_saved, false);
         wlr_clear_transaction(false);
