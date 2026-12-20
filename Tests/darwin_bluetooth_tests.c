@@ -174,7 +174,7 @@ static unsigned native_published_count, native_read_count, native_write_count, n
 static bool instance_test, instance_server_test;
 static unsigned instance_published, instance_unpublished, instance_server_reads, instance_server_writes, instance_server_subscribed, instance_notified;
 static TKPGATTAttributeID instance_services[2], instance_characteristics[2], instance_descriptor;
-static unsigned instances_discovered, instance_values, instance_writes, instance_notifications, instance_read_errors;
+static unsigned instances_discovered, instance_values, instance_writes, instance_notifications, instance_read_errors, instance_invalidations;
 
 static CFMutableDictionaryRef mock_entry(const char *uuid, uint16_t handle, uint16_t end, bool characteristic) {
     CFMutableDictionaryRef entry = native_dictionary();
@@ -440,12 +440,16 @@ static void instance_written(void *context, uint64_t token, const char *peer, TK
     instance_writes++;
 }
 
+static void instance_invalidated(void *context, const char *peer) {
+    (void)context; CHECK(!strcmp(peer, native_peer)); instance_invalidations++;
+}
+
 static void test_instances(void) {
     instance_test = true;
     const TKPGATTClientInterface *gatt = darwin_bluetooth.gattClient;
     CHECK(darwin_bluetooth.version == kTKPBluetoothInstanceVersion && gatt);
     TKPGATTClientHandler handler = {.size = sizeof handler, .discovered = instance_discovered,
-                                    .valueUpdated = instance_value, .writeFinished = instance_written, .notificationsChanged = instance_notification};
+                                    .valueUpdated = instance_value, .writeFinished = instance_written, .notificationsChanged = instance_notification, .databaseInvalidated = instance_invalidated};
     gatt->setHandler(&handler);
     CHECK(gatt->discoverServices(10, native_peer, true) == kTKPStatusSuccess); pump_until(&instances_discovered, 1);
     CHECK(gatt->discoverCharacteristics(11, native_peer, instance_services[1]) == kTKPStatusSuccess); pump_until(&instances_discovered, 2);
@@ -456,6 +460,12 @@ static void test_instances(void) {
     pump_until(&instance_notifications, 1); pump_until(&instance_values, 2);
     CHECK(gatt->read(16, native_peer, instance_descriptor, 3) == kTKPStatusSuccess); pump_until(&instance_read_errors, 1);
     CHECK(gatt->read(17, native_peer, instance_descriptor ^ (1ULL << 16), 0) == kTKPStatusStale);
+    CFMutableDictionaryRef changed = native_dictionary();
+    CFDictionarySetValue(changed, CFSTR("connection"), client_link);
+    mock_emit(mock_connection, 0, CFSTR("databaseChanged"), changed, false);
+    CFRelease(changed);
+    pump_until(&instance_invalidations, 1);
+    CHECK(gatt->read(18, native_peer, instance_descriptor, 0) == kTKPStatusStale);
     gatt->setHandler(NULL);
     instance_test = false;
 }
