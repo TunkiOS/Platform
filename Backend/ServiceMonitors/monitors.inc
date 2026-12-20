@@ -61,13 +61,58 @@ static void service_monitor_reissue_modes(void) {
         }
     }
 }
+static bool service_monitor_driver_available(void) {
+    const char *driver = SDL_GetCurrentVideoDriver();
+    if (!driver) return false;
+    if (!strcmp(driver, "wayland")) return true;
+#ifdef TKP_XRANDR
+    // GNOME's X11 session owns the real RandR outputs and exposes the
+    // same persistent DisplayConfig API. Keep Xwayland guest outputs read-only.
+    const char *session = getenv("XDG_SESSION_TYPE");
+    const char *desktop = getenv("XDG_CURRENT_DESKTOP");
+    return !strcmp(driver, "x11") && session && !strcmp(session, "x11") &&
+           desktop && strstr(desktop, "GNOME") && randr_display && !randr_xwayland() && !randr_transaction;
+#else
+    return false;
+#endif
+}
+
+static bool service_monitor_matches_desktop(const TKPMonitorSnapshot *snapshot) {
+    const char *driver = SDL_GetCurrentVideoDriver();
+    if (driver && !strcmp(driver, "wayland")) return true;
+#ifdef TKP_XRANDR
+    if (!driver || strcmp(driver, "x11") || !randr_display || snapshot->count != randr_monitor_count)
+        return false;
+    for (size_t i = 0; i < snapshot->count; ++i) {
+        const TKPMonitorInfo *entry = &snapshot->monitors[i];
+        bool found = false;
+        for (size_t j = 0; j < randr_monitor_count; ++j) {
+            const TKPMonitorInfo *native = &randr_monitors[j].info;
+            if (!entry->name || !native->name || strcmp(entry->name, native->name) ||
+                !strncmp(native->name, "XWAYLAND", 8) || entry->enabled != native->enabled) continue;
+            if (entry->enabled && (entry->bounds.origin.x != native->bounds.origin.x ||
+                entry->bounds.origin.y != native->bounds.origin.y || entry->bounds.size.width != native->bounds.size.width ||
+                entry->bounds.size.height != native->bounds.size.height)) continue;
+            found = true;
+            break;
+        }
+        if (!found) return false;
+    }
+    return snapshot->count > 0;
+#else
+    (void)snapshot;
+    return false;
+#endif
+}
+
 static bool service_monitor_refresh(bool *changed) {
     if (!service_monitor_provider_count) return false;
     service_monitor_due = now_seconds() + (service_native ? 0.5 : 2);
     const TKPMonitorSnapshot *native = NULL;
     const TKPBackendMonitorProvider *failed = NULL;
     if (service_monitor_provider &&
-        (service_monitor_provider->read(&native) != kTKPStatusSuccess || !native)) {
+        (service_monitor_provider->read(&native) != kTKPStatusSuccess || !native || !service_monitor_matches_desktop(native))) {
+        if (native) service_monitor_provider->destroy(native);
         failed = service_monitor_provider;
         if (service_native) {
             service_monitor_clear();
@@ -80,10 +125,11 @@ static bool service_monitor_refresh(bool *changed) {
         for (size_t i = 0; i < service_monitor_provider_count; ++i) {
             const TKPBackendMonitorProvider *candidate = &service_monitor_providers[i];
             if (candidate == failed) continue;
-            if (candidate->read(&native) == kTKPStatusSuccess && native) {
+            if (candidate->read(&native) == kTKPStatusSuccess && native && service_monitor_matches_desktop(native)) {
                 service_monitor_provider = candidate;
                 break;
             }
+            if (native) candidate->destroy(native);
             native = NULL;
         }
     }
@@ -103,6 +149,15 @@ static bool service_monitor_refresh(bool *changed) {
         size_t previous = service_native_index(source->identifier);
         *entry = *source;
         entry->identifier = previous < service_monitor_count ? service_monitors[previous].identifier : ++next_identity;
+#ifdef TKP_XRANDR
+        if (randr_display && source->name) {
+            for (size_t j = 0; j < randr_monitor_count; ++j)
+                if (!strcmp(source->name, randr_monitors[j].info.name)) {
+                    entry->identifier = randr_monitors[j].info.identifier;
+                    break;
+                }
+        }
+#endif
         entry->name = source->name ? strdup(source->name) : NULL;
         entry->modes = NULL;
         entry->currentMode = 0;
@@ -210,8 +265,7 @@ finish:
 static void service_monitor_poll(void) {
     if (service_monitor_provider_count && now_seconds() >= service_monitor_due) {
         service_monitor_due = now_seconds() + 2;
-        const char *driver = SDL_GetCurrentVideoDriver();
-        if (driver && !strcmp(driver, "wayland"))
+        if (service_monitor_driver_available())
             service_monitor_publish();
     }
 }
