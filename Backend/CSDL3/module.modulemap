@@ -1,4 +1,4 @@
-module CSDL3 [system] {
+module CTKPSDL3 [system] {
     header "shim.h"
     link "SDL3"
     export *
