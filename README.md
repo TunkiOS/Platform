@@ -394,9 +394,14 @@ maintains per-connection service and characteristic handles, discovers CCCDs,
 and routes GATT reads, writes, notifications and disconnects to the event loop.
 The peripheral interface publishes dynamic services with read/write callbacks,
 subscriptions and advertising. Version 2 publication has an asynchronous
-completion callback. The UUID-based PAL ABI exposes the first matching instance
-when a remote GATT database has repeated UUIDs; the daemon's native interface
-can also address specific attribute handles. Older system images continue to support privileged status and unfiltered
+completion callback. Version 3 adds separate GATT client and server tables.
+The client reports instance IDs scoped to the connection and attribute database,
+including included services and descriptors, and reports asynchronous
+notification registration results and native ATT errors. The server accepts
+individually registered services with local instance IDs, descriptors,
+permissions and included services. Remote requests are delivered asynchronously
+and answered by transaction ID, and notifications target subscribed centrals.
+Version 1 and 2 retain the UUID-based interface. Older system images continue to support privileged status and unfiltered
 discovery through the `org.puredarwin.bluetoothd` service and its line-based
 command interface.
 
@@ -406,7 +411,7 @@ system daemon can be left disabled. On macOS, `Scripts/test-darwin.sh` checks
 trait gating, the loader, timers, headless surfaces and service validation.
 An emulated IO80211Family interface exercises Wi-Fi wire records, WPA2 key
 derivation, scan and association completions, timeouts, and link changes.
-A mock Bluetooth service verifies the legacy discovery protocol and versioned XPC interactions for both GATT roles, MTU, notifications and dynamic service publication. Real radio operations need a PureDarwin machine with supported hardware.
+A mock Bluetooth service verifies the legacy discovery protocol and versioned XPC interactions for both GATT roles, MTU, notifications and dynamic service publication, including duplicate UUIDs, descriptor operations and deferred server responses. Real radio operations need a PureDarwin machine with supported hardware.
 
 ### PureDarwin file access and media library
 
