@@ -8,6 +8,8 @@ public enum PlatformCapability: String {
     case bluetooth
     case wifi
     case display
+    case monitors
+    case scenes
     case storage
     case network
     case windowing
@@ -61,6 +63,8 @@ extension CPlatform {
         case .bluetooth: (name, version) = (kTKPBluetoothExtension, UInt32(kTKPBluetoothVersion))
         case .wifi: (name, version) = (kTKPWiFiExtension, UInt32(kTKPWiFiVersion))
         case .display: (name, version) = (kTKPDisplayExtension, UInt32(kTKPDisplayVersion))
+        case .monitors: (name, version) = (kTKPMonitorsExtension, UInt32(kTKPMonitorsVersion))
+        case .scenes: (name, version) = (kTKPScenesExtension, UInt32(kTKPScenesVersion))
         case .storage: (name, version) = (kTKPStorageExtension, UInt32(kTKPStorageVersion))
         case .network: (name, version) = (kTKPNetworkExtension, UInt32(kTKPNetworkVersion))
         case .windowing: (name, version) = (kTKPWindowingExtension, UInt32(kTKPWindowingVersion))
