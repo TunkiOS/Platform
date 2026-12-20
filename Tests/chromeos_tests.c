@@ -109,9 +109,8 @@ int main(int argc, char **argv) {
     wifi->setHandler(NULL);
 
     const TKPBluetoothInterface *bt = core->extension(kTKPBluetoothExtension, 1);
-    CHECK(bt && bt->state() == kTKPBluetoothStatePoweredOn && bt->version == 1 && bt->size == offsetof(TKPBluetoothInterface, publishServicesAsync));
-    const TKPBluetoothInterface *bt2 = core->extension(kTKPBluetoothExtension, kTKPBluetoothPublishVersion);
-    CHECK(bt2 && bt2->version == 2 && bt2->publishServicesAsync);
+    CHECK(bt && bt->state() == kTKPBluetoothStatePoweredOn && bt->version == 1 && bt->size == sizeof(TKPBluetoothInterface));
+    CHECK(bt->publishServicesAsync && !core->extension(kTKPBluetoothExtension, kTKPBluetoothVersion + 1));
     TKPBluetoothHandler bh = { .size = sizeof bh, .deviceDiscovered = device, .connected = connection, .disconnected = disconnection,
         .servicesDiscovered = found_services, .characteristicsDiscovered = found_characteristics, .valueUpdated = value, .writeFinished = written };
     bt->setHandler(&bh);
@@ -130,7 +129,7 @@ int main(int argc, char **argv) {
     bt->setServerHandler(&sh);
     TKPGATTCharacteristic gatt = { .uuid = characteristic, .properties = kTKPGATTRead | kTKPGATTWrite | kTKPGATTNotify };
     TKPGATTService gatt_service = { .uuid = service, .primary = true, .characteristics = &gatt, .count = 1 };
-    CHECK(bt2->publishServicesAsync(9, &gatt_service, 1) == kTKPStatusSuccess); wait_for(core, &publications, 1);
+    CHECK(bt->publishServicesAsync(9, &gatt_service, 1) == kTKPStatusSuccess); wait_for(core, &publications, 1);
     wait_for(core, &server_reads, 1); wait_for(core, &server_writes, 1);
     if (strcmp(argv[2], "floss") == 0) wait_for(core, &server_subscriptions, 1);
     CHECK(bt->startAdvertising(NULL, &service, 1) == kTKPStatusSuccess);
