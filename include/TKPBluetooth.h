@@ -123,6 +123,8 @@ typedef struct TKPGATTClientHandler {
     void (*notificationsChanged)(void *context, uint64_t request, const char *device, TKPGATTAttributeID characteristic, bool enabled, TKPGATTResult result);
     /** The peer's previous instance IDs are invalid and discovery must be repeated. */
     void (*databaseInvalidated)(void *context, const char *device);
+    /** Signal strength in dBm, or 127 when the controller has no reading. */
+    void (*rssiRead)(void *context, uint64_t request, const char *device, int32_t rssi, TKPGATTResult result);
 } TKPGATTClientHandler;
 
 /** Instance-aware GATT client operations, available when the provider implements instance-aware GATT. */
@@ -136,6 +138,7 @@ typedef struct TKPGATTClientInterface {
     TKPStatus (*read)(uint64_t request, const char *device, TKPGATTAttributeID attribute, uint16_t offset);
     TKPStatus (*write)(uint64_t request, const char *device, TKPGATTAttributeID attribute, uint16_t offset, const uint8_t *value, size_t length, bool withResponse);
     TKPStatus (*setNotifications)(uint64_t request, const char *device, TKPGATTAttributeID characteristic, bool enabled);
+    TKPStatus (*readRSSI)(uint64_t request, const char *device);
 } TKPGATTClientInterface;
 
 /** Attribute permissions supported by the host's local GATT database. */
