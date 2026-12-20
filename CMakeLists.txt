@@ -377,6 +377,31 @@ if(TKP_BUILD_TESTS)
     endif()
   endif()
 
+  # Exercise the same scene/monitor contract through each selected SDL PAL.
+  set(_tkp_sdl_scene_providers)
+  if(TARGET TKPSDL)
+    list(APPEND _tkp_sdl_scene_providers TKPSDL)
+  endif()
+  if(TARGET TKPDarwin AND _tkp_use_sdl)
+    list(APPEND _tkp_sdl_scene_providers TKPDarwin)
+  endif()
+  if((_tkp_platform STREQUAL "Linux" OR _tkp_platform STREQUAL "ChromeOS") AND TKP_PROVIDER_TRAITS STREQUAL "${_tkp_platform}")
+    list(APPEND _tkp_sdl_scene_providers TKPPlatform)
+  endif()
+  if(_tkp_sdl_scene_providers AND NOT CMAKE_SYSTEM_NAME STREQUAL "Android")
+    add_executable(tkp_sdl_scenes_tests Tests/sdl_scenes_tests.c)
+    target_link_libraries(tkp_sdl_scenes_tests PRIVATE TKPLoader PkgConfig::SDL3 Threads::Threads)
+    if(TARGET TKPPlatformBuild)
+      add_dependencies(tkp_sdl_scenes_tests TKPPlatformBuild)
+    endif()
+    foreach(provider IN LISTS _tkp_sdl_scene_providers)
+      add_test(NAME tkp_sdl_scenes_${provider}
+        COMMAND tkp_sdl_scenes_tests $<TARGET_FILE:${provider}>)
+      set_tests_properties(tkp_sdl_scenes_${provider} PROPERTIES
+        ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 45)
+    endforeach()
+  endif()
+
   # Compile-time layout checks: passes when the object builds.
   add_library(tkp_abi_layout OBJECT EXCLUDE_FROM_ALL Tests/abi_layout.c)
   target_link_libraries(tkp_abi_layout PRIVATE TKPHeaders)
