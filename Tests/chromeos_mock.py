@@ -1,0 +1,585 @@
+"""Release-shaped Shill, powerd, BlueZ and Floss service fixtures on a private bus."""
+import asyncio
+import os
+import sys
+from dbus_next import Variant, Message, MessageType, PropertyAccess
+from dbus_next.aio import MessageBus
+from dbus_next.service import ServiceInterface, method, signal, dbus_property
+
+
+def v(signature, value):
+    return Variant(signature, value)
+
+
+WIFI = '/device/wlan0'
+NETWORK = '/service/wifi1'
+ADDRESS = '11:22:33:44:55:66'
+BLUEZ_DEVICE = '/org/bluez/hci0/dev_11_22_33_44_55_66'
+SERVICE = BLUEZ_DEVICE + '/service0001'
+CHAR = SERVICE + '/char0002'
+UUID = '0000180d-0000-1000-8000-00805f9b34fb'
+CHAR_UUID = '00002a37-0000-1000-8000-00805f9b34fb'
+
+
+class ShillObject(ServiceInterface):
+    def __init__(self, name, properties):
+        super().__init__('org.chromium.flimflam.' + name)
+        self.properties = properties
+
+    @method()
+    def GetProperties(self) -> 'a{sv}':
+        return self.properties
+
+    @signal()
+    def PropertyChanged(self, name, value) -> 'sv':
+        return [name, value]
+
+    def update(self, key, value):
+        self.properties[key] = value
+        self.PropertyChanged(key, value)
+
+
+class Device(ShillObject):
+    def __init__(self):
+        super().__init__('Device', {'Type': v('s', 'wifi'), 'Interface': v('s', 'wlan0'),
+                                   'Address': v('s', '00:11:22:33:44:55'), 'Powered': v('b', True),
+                                   'Scanning': v('b', False), 'SelectedService': v('o', '/')})
+
+
+class Network(ShillObject):
+    def __init__(self, device):
+        super().__init__('Service', {'Type': v('s', 'wifi'), 'Name': v('s', 'TunkiTest'),
+                                    'WiFi.HexSSID': v('s', '54756E6B6954657374'), 'WiFi.BSSID': v('s', ADDRESS),
+                                    'WiFi.Frequency': v('q', 5955), 'WiFi.SignalStrengthRssi': v('i', -42),
+                                    'Security': v('s', 'wpa2+wpa3'), 'SecurityClass': v('s', 'psk'),
+                                    'State': v('s', 'idle'), 'Visible': v('b', True), 'Device': v('o', WIFI)})
+        self.device = device
+
+    @method()
+    def SetProperty(self, name: 's', value: 'v'):
+        self.update(name, value)
+
+    @method()
+    def Connect(self):
+        self.device.update('SelectedService', v('o', NETWORK))
+        self.update('State', v('s', 'association'))
+        asyncio.get_running_loop().call_later(.1, self.update, 'State', v('s', 'online'))
+
+    @method()
+    def Disconnect(self):
+        self.device.update('SelectedService', v('o', '/'))
+        self.update('State', v('s', 'idle'))
+
+
+class Manager(ShillObject):
+    def __init__(self, device):
+        super().__init__('Manager', {'Devices': v('ao', [WIFI]), 'Services': v('ao', [NETWORK])})
+        self.device = device
+
+    @method()
+    def RequestScan(self, technology: 's'):
+        assert technology == 'wifi'
+        self.device.update('Scanning', v('b', True))
+        asyncio.get_running_loop().call_later(.15, self.device.update, 'Scanning', v('b', False))
+
+    @method()
+    def EnableTechnology(self, technology: 's'):
+        self.device.update('Powered', v('b', True))
+
+    @method()
+    def DisableTechnology(self, technology: 's'):
+        self.device.update('Powered', v('b', False))
+
+
+class Power(ServiceInterface):
+    def __init__(self):
+        super().__init__('org.chromium.PowerManager')
+
+    @method()
+    def GetPowerSupplyProperties(self) -> 'ay':
+        import struct
+        return bytes([0x70, 2, 0x78, 2, 0x39]) + struct.pack('<d', 67.0)
+
+
+class BlueZAdapter(ServiceInterface):
+    def __init__(self, device):
+        super().__init__('org.bluez.Adapter1')
+        self.device = device
+
+    @dbus_property(access=PropertyAccess.READ)
+    def Powered(self) -> 'b':
+        return True
+
+    @method()
+    def SetDiscoveryFilter(self, values: 'a{sv}'):
+        assert values['Transport'].value == 'le'
+
+    @method()
+    def StartDiscovery(self):
+        asyncio.get_running_loop().call_later(.1, self.device.emit_properties_changed, {'RSSI': -43})
+
+    @method()
+    def StopDiscovery(self):
+        pass
+
+
+class BlueZDevice(ServiceInterface):
+    def __init__(self):
+        super().__init__('org.bluez.Device1')
+        self.connected = False
+
+    @dbus_property(access=PropertyAccess.READ)
+    def Address(self) -> 's':
+        return ADDRESS
+
+    @dbus_property(access=PropertyAccess.READ)
+    def Name(self) -> 's':
+        return 'BlueZ fixture'
+
+    @dbus_property(access=PropertyAccess.READ)
+    def RSSI(self) -> 'n':
+        return -43
+
+    @dbus_property(access=PropertyAccess.READ)
+    def UUIDs(self) -> 'as':
+        return [UUID]
+
+    @dbus_property(access=PropertyAccess.READ)
+    def Connected(self) -> 'b':
+        return self.connected
+
+    @dbus_property(access=PropertyAccess.READ)
+    def ServicesResolved(self) -> 'b':
+        return self.connected
+
+    @method()
+    def Connect(self):
+        self.connected = True
+        self.emit_properties_changed({'Connected': True, 'ServicesResolved': True})
+
+    @method()
+    def Disconnect(self):
+        self.connected = False
+        self.emit_properties_changed({'Connected': False, 'ServicesResolved': False})
+
+
+class BlueZService(ServiceInterface):
+    def __init__(self):
+        super().__init__('org.bluez.GattService1')
+
+    @dbus_property(access=PropertyAccess.READ)
+    def UUID(self) -> 's':
+        return UUID
+
+
+class BlueZCharacteristic(ServiceInterface):
+    def __init__(self):
+        super().__init__('org.bluez.GattCharacteristic1')
+        self.value = bytes([1, 2, 3])
+
+    @dbus_property(access=PropertyAccess.READ)
+    def UUID(self) -> 's':
+        return CHAR_UUID
+
+    @dbus_property(access=PropertyAccess.READ)
+    def Flags(self) -> 'as':
+        return ['read', 'write', 'write-without-response', 'notify']
+
+    @dbus_property(access=PropertyAccess.READ)
+    def MTU(self) -> 'q':
+        return 128
+
+    @dbus_property(access=PropertyAccess.READ)
+    def Value(self) -> 'ay':
+        return self.value
+
+    @method()
+    def ReadValue(self, options: 'a{sv}') -> 'ay':
+        return self.value
+
+    @method()
+    def WriteValue(self, data: 'ay', options: 'a{sv}'):
+        self.value = data
+
+    @method()
+    def StartNotify(self):
+        asyncio.get_running_loop().call_later(.1, self.emit_properties_changed, {'Value': self.value})
+
+    @method()
+    def StopNotify(self):
+        pass
+
+
+class BlueZGattManager(ServiceInterface):
+    def __init__(self, bus):
+        super().__init__('org.bluez.GattManager1')
+        self.bus, self.sender = bus, None
+        bus.add_message_handler(self.track)
+
+    def track(self, message):
+        if message.message_type == MessageType.METHOD_CALL and message.interface == self.name:
+            self.sender = message.sender
+
+    @method()
+    async def RegisterApplication(self, path: 'o', options: 'a{sv}'):
+        assert path.startswith('/org/tunki/pal/')
+        sender = self.sender
+        reply = await self.bus.call(Message(destination=sender, path=path,
+                                             interface='org.freedesktop.DBus.ObjectManager', member='GetManagedObjects'))
+        assert reply.message_type == MessageType.METHOD_RETURN, reply.body
+        objects = reply.body[0]
+        characteristic = next(path for path, interfaces in objects.items() if 'org.bluez.GattCharacteristic1' in interfaces)
+        options = {'device': v('o', BLUEZ_DEVICE), 'offset': v('q', 0)}
+        async def peer():
+            await asyncio.sleep(.1)
+            reply = await self.bus.call(Message(destination=sender, path=characteristic, interface='org.bluez.GattCharacteristic1',
+                                                member='ReadValue', signature='a{sv}', body=[options]))
+            assert reply.message_type == MessageType.METHOD_RETURN and reply.body == [bytes([7, 8])], reply.body
+            reply = await self.bus.call(Message(destination=sender, path=characteristic, interface='org.bluez.GattCharacteristic1',
+                                                member='WriteValue', signature='aya{sv}', body=[bytes([9]), options]))
+            assert reply.message_type == MessageType.METHOD_RETURN, reply.body
+        asyncio.create_task(peer())
+
+    @method()
+    def UnregisterApplication(self, path: 'o'):
+        pass
+
+
+class BlueZAdvertisingManager(ServiceInterface):
+    def __init__(self):
+        super().__init__('org.bluez.LEAdvertisingManager1')
+
+    @method()
+    def RegisterAdvertisement(self, path: 'o', options: 'a{sv}'):
+        assert path.startswith('/org/tunki/pal/')
+
+    @method()
+    def UnregisterAdvertisement(self, path: 'o'):
+        pass
+
+
+class FlossManager(ServiceInterface):
+    def __init__(self, enabled):
+        super().__init__('org.chromium.bluetooth.Manager')
+        self.enabled = enabled
+
+    @method()
+    def GetFlossEnabled(self) -> 'b':
+        return self.enabled
+
+    @method()
+    def GetDefaultAdapter(self) -> 'i':
+        return 0
+
+    @method()
+    def GetAdapterEnabled(self, adapter: 'i') -> 'b':
+        return True
+
+
+class Floss(ServiceInterface):
+    def __init__(self, bus):
+        super().__init__('org.chromium.bluetooth.BluetoothGatt')
+        self.bus = bus
+        self.sender = None
+        self.callback = None
+        self.value = bytes([1, 2, 3])
+        bus.add_message_handler(self.track)
+
+    def track(self, message):
+        if message.message_type == MessageType.METHOD_CALL and message.interface == self.name:
+            self.sender = message.sender
+
+    def emit(self, interface, member, signature, body):
+        sender, path = self.sender, self.callback
+        async def invoke():
+            await asyncio.sleep(.025)
+            reply = await self.bus.call(Message(destination=sender, path=path, interface='org.chromium.bluetooth.' + interface,
+                                                member=member, signature=signature, body=body))
+            assert reply.message_type == MessageType.METHOD_RETURN, reply.body
+        asyncio.create_task(invoke())
+
+    @method()
+    def RegisterScannerCallback(self, path: 'o') -> 'u':
+        self.callback = path
+        return 1
+
+    @method()
+    def RegisterScanner(self, callback: 'u') -> 'ay':
+        self.emit('ScannerCallback', 'OnScannerRegistered', 'ayyu', [bytes(16), 1, 0])
+        return bytes(16)
+
+    @method()
+    def StartScan(self, scanner: 'y', settings: 'a{sv}', filter: 'a{sv}') -> 'u':
+        self.emit('ScannerCallback', 'OnScanResult', 'a{sv}', [{'address': v('s', ADDRESS), 'name': v('s', 'Floss fixture'),
+                                                              'rssi': v('y', 213), 'service_uuids': v('aay', [bytes.fromhex(UUID.replace('-', ''))]),
+                                                              'adv_data': v('ay', bytes([3, 3, 0x0d, 0x18]))}])
+        return 0
+
+    @method()
+    def StopScan(self, scanner: 'y') -> 'u':
+        return 0
+
+    @method()
+    def UnregisterScanner(self, scanner: 'y') -> 'b':
+        return True
+
+    @method()
+    def UnregisterScannerCallback(self, callback: 'u') -> 'b':
+        return True
+
+    @method()
+    def RegisterClient(self, uuid: 's', path: 'o', eatt: 'b'):
+        self.callback = path
+        self.emit('BluetoothGattCallback', 'OnClientRegistered', 'ui', [0, 1])
+
+    @method()
+    def UnregisterClient(self, client: 'i'):
+        pass
+
+    @method()
+    def ClientConnect(self, client: 'i', address: 's', direct: 'b', transport: 'u', opportunistic: 'b', phy: 'u'):
+        self.emit('BluetoothGattCallback', 'OnClientConnectionState', 'uibs', [0, client, True, address])
+
+    @method()
+    def ClientDisconnect(self, client: 'i', address: 's'):
+        self.emit('BluetoothGattCallback', 'OnClientConnectionState', 'uibs', [0, client, False, address])
+
+    @method()
+    def ConfigureMtu(self, client: 'i', address: 's', mtu: 'i'):
+        self.emit('BluetoothGattCallback', 'OnConfigureMtu', 'siu', [address, 128, 0])
+
+    @method()
+    def DiscoverServices(self, client: 'i', address: 's'):
+        characteristic = {'uuid': v('ay', bytes.fromhex(CHAR_UUID.replace('-', ''))), 'instance_id': v('i', 2), 'properties': v('i', 30), 'descriptors': v('aa{sv}', [])}
+        service = {'uuid': v('ay', bytes.fromhex(UUID.replace('-', ''))), 'characteristics': v('aa{sv}', [characteristic])}
+        self.emit('BluetoothGattCallback', 'OnSearchComplete', 'saa{sv}u', [address, [service], 0])
+
+    @method()
+    def ReadCharacteristic(self, client: 'i', address: 's', handle: 'i', auth: 'i'):
+        self.emit('BluetoothGattCallback', 'OnCharacteristicRead', 'suiay', [address, 0, handle, self.value])
+
+    @method()
+    def WriteCharacteristic(self, client: 'i', address: 's', handle: 'i', mode: 'u', auth: 'i', value: 'ay') -> 'u':
+        self.value = value
+        self.emit('BluetoothGattCallback', 'OnCharacteristicWrite', 'sui', [address, 0, handle])
+        return 0
+
+    @method()
+    def RegisterForNotification(self, client: 'i', address: 's', handle: 'i', enabled: 'b'):
+        if enabled:
+            self.emit('BluetoothGattCallback', 'OnNotify', 'siay', [address, handle, self.value])
+
+    @method()
+    def RegisterServer(self, uuid: 's', path: 'o', eatt: 'b'):
+        self.callback = path
+        self.emit('BluetoothGattServerCallback', 'OnServerRegistered', 'ui', [0, 2])
+
+    @method()
+    def AddService(self, server: 'i', service: 'a{sv}'):
+        for i, char in enumerate(service['characteristics'].value):
+            char['instance_id'] = v('i', i + 10)
+            for descriptor in char['descriptors'].value:
+                descriptor['instance_id'] = v('i', i + 20)
+        self.emit('BluetoothGattServerCallback', 'OnServiceAdded', 'ua{sv}', [0, service])
+        async def remote():
+            await asyncio.sleep(.15)
+            self.emit('BluetoothGattServerCallback', 'OnCharacteristicReadRequest', 'siibi', [ADDRESS, 1, 0, False, 10])
+            self.emit('BluetoothGattServerCallback', 'OnCharacteristicWriteRequest', 'siiibbiay', [ADDRESS, 2, 0, 1, False, True, 10, bytes([9])])
+            self.emit('BluetoothGattServerCallback', 'OnDescriptorWriteRequest', 'siiibbiay', [ADDRESS, 3, 0, 2, False, True, 20, bytes([1, 0])])
+        asyncio.create_task(remote())
+
+    @method()
+    def SendResponse(self, server: 'i', address: 's', request: 'i', status: 'u', offset: 'i', data: 'ay'):
+        assert status == 0
+        if request == 1:
+            assert data == bytes([7, 8])
+
+    @method()
+    def ServerSendNotification(self, server: 'i', address: 's', handle: 'i', confirm: 'b', data: 'ay'):
+        assert handle == 10 and data == bytes([8, 9])
+
+    @method()
+    def ClearServices(self, server: 'i'):
+        pass
+
+    @method()
+    def UnregisterServer(self, server: 'i'):
+        pass
+
+    @method()
+    def RegisterAdvertiserCallback(self, path: 'o') -> 'u':
+        self.callback = path
+        return 3
+
+    @method()
+    def StartAdvertisingSet(self, params: 'a{sv}', data: 'a{sv}', scan: 'a{sv}', periodic: 'a{sv}', periodic_data: 'a{sv}', duration: 'i', events: 'i', callback: 'u') -> 'i':
+        self.emit('AdvertisingSetCallback', 'OnAdvertisingSetStarted', 'iiiu', [1, 1, 0, 0])
+        return 1
+
+    @method()
+    def StopAdvertisingSet(self, advertiser: 'i'):
+        pass
+
+    @method()
+    def UnregisterAdvertiserCallback(self, callback: 'u') -> 'b':
+        return True
+
+
+
+class SecretService(ServiceInterface):
+    def __init__(self):
+        super().__init__('org.freedesktop.Secret.Service')
+
+    @method()
+    def ReadAlias(self, name: 's') -> 'o':
+        return '/secrets/collection'
+
+    @method()
+    def OpenSession(self, algorithm: 's', argument: 'v') -> 'vo':
+        assert algorithm == 'plain'
+        return [v('s', ''), '/secrets/session']
+
+
+class SecretSession(ServiceInterface):
+    def __init__(self):
+        super().__init__('org.freedesktop.Secret.Session')
+
+    @method()
+    def Close(self):
+        pass
+
+
+class SecretItem(ServiceInterface):
+    def __init__(self):
+        super().__init__('org.freedesktop.Secret.Item')
+        self.value = None
+
+    @method()
+    def GetSecret(self, session: 'o') -> '(oayays)':
+        return [session, bytes(), self.value, 'application/octet-stream']
+
+    @method()
+    def Delete(self) -> 'o':
+        self.value = None
+        return '/'
+
+
+class SecretCollection(ServiceInterface):
+    def __init__(self, item):
+        super().__init__('org.freedesktop.Secret.Collection')
+        self.item = item
+
+    @method()
+    def SearchItems(self, attributes: 'a{ss}') -> 'ao':
+        assert attributes['application'] == 'org.tunki.test'
+        return ['/secrets/item'] if self.item.value is not None else []
+
+    @method()
+    def CreateItem(self, properties: 'a{sv}', secret: '(oayays)', replace: 'b') -> 'oo':
+        assert replace and properties['org.freedesktop.Secret.Item.Attributes'].value['application'] == 'org.tunki.test'
+        self.item.value = secret[2]
+        return ['/secrets/item', '/']
+
+
+class GeoManager(ServiceInterface):
+    def __init__(self):
+        super().__init__('org.freedesktop.GeoClue2.Manager')
+
+    @method()
+    def GetClient(self) -> 'o':
+        return '/org/freedesktop/GeoClue2/Client/1'
+
+
+class GeoClient(ServiceInterface):
+    def __init__(self):
+        super().__init__('org.freedesktop.GeoClue2.Client')
+        self.desktop = ''
+        self.accuracy = 0
+
+    @dbus_property(access=PropertyAccess.READWRITE)
+    def DesktopId(self) -> 's':
+        return self.desktop
+
+    @DesktopId.setter
+    def DesktopId(self, value: 's'):
+        self.desktop = value
+
+    @dbus_property(access=PropertyAccess.READWRITE)
+    def RequestedAccuracyLevel(self) -> 'u':
+        return self.accuracy
+
+    @RequestedAccuracyLevel.setter
+    def RequestedAccuracyLevel(self, value: 'u'):
+        self.accuracy = value
+
+    @dbus_property(access=PropertyAccess.READ)
+    def Location(self) -> 'o':
+        return '/org/freedesktop/GeoClue2/Location/1'
+
+    @signal()
+    def LocationUpdated(self, old, new) -> 'oo':
+        return [old, new]
+
+    @method()
+    def Start(self):
+        assert self.desktop == 'org.tunki.test'
+        asyncio.get_running_loop().call_later(.15, self.LocationUpdated, '/', '/org/freedesktop/GeoClue2/Location/1')
+
+    @method()
+    def Stop(self):
+        pass
+
+
+class GeoLocation(ServiceInterface):
+    def __init__(self):
+        super().__init__('org.freedesktop.GeoClue2.Location')
+
+    @dbus_property(access=PropertyAccess.READ)
+    def Latitude(self) -> 'd':
+        return 37.25
+
+    @dbus_property(access=PropertyAccess.READ)
+    def Longitude(self) -> 'd':
+        return -122.25
+
+    @dbus_property(access=PropertyAccess.READ)
+    def Accuracy(self) -> 'd':
+        return 15.0
+
+    @dbus_property(access=PropertyAccess.READ)
+    def Timestamp(self) -> '(tt)':
+        return [100000, 0]
+
+
+async def main():
+    bus = await MessageBus(bus_address=os.environ['DBUS_SYSTEM_BUS_ADDRESS']).connect()
+    device = Device()
+    bus.export('/', Manager(device))
+    bus.export(WIFI, device)
+    bus.export(NETWORK, Network(device))
+    bus.export('/org/chromium/PowerManager', Power())
+    bluez = BlueZDevice()
+    bus.export('/org/bluez/hci0', BlueZAdapter(bluez))
+    bus.export('/org/bluez/hci0', BlueZGattManager(bus))
+    bus.export('/org/bluez/hci0', BlueZAdvertisingManager())
+    bus.export(BLUEZ_DEVICE, bluez)
+    bus.export(SERVICE, BlueZService())
+    bus.export(CHAR, BlueZCharacteristic())
+    bus.export('/org/chromium/bluetooth/Manager', FlossManager(sys.argv[1] == 'floss'))
+    bus.export('/org/chromium/bluetooth/hci0/gatt', Floss(bus))
+    item = SecretItem()
+    bus.export('/org/freedesktop/secrets', SecretService())
+    bus.export('/secrets/session', SecretSession())
+    bus.export('/secrets/collection', SecretCollection(item))
+    bus.export('/secrets/item', item)
+    bus.export('/org/freedesktop/GeoClue2/Manager', GeoManager())
+    bus.export('/org/freedesktop/GeoClue2/Client/1', GeoClient())
+    bus.export('/org/freedesktop/GeoClue2/Location/1', GeoLocation())
+    for name in ('org.tunki.TestSecrets', 'org.freedesktop.GeoClue2', 'org.chromium.flimflam', 'org.chromium.PowerManager', 'org.bluez', 'org.chromium.bluetooth.Manager', 'org.chromium.bluetooth'):
+        await bus.request_name(name)
+    print('ready', flush=True)
+    await bus.wait_for_disconnect()
+
+
+if __name__ == '__main__':
+    asyncio.run(main())
