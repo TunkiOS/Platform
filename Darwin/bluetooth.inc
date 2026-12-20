@@ -263,6 +263,8 @@ static void bluetooth_reset(void) {
     if (bluetooth_timer) { backend->timerCancel(bluetooth_timer); bluetooth_timer = NULL; }
     memset(&bluetooth_handler, 0, sizeof bluetooth_handler);
     memset(&native_server_handler, 0, sizeof native_server_handler);
+    memset(&native_gatt_handler, 0, sizeof native_gatt_handler);
+    memset(&native_gatt_server_handler, 0, sizeof native_gatt_server_handler);
     bluetooth_state_value = kTKPBluetoothStateUnknown;
     bluetooth_legacy_endpoint = false;
 }
@@ -368,7 +370,7 @@ static TKPStatus bluetooth_publish_async(uint64_t token, const TKPGATTService *s
 static void bluetooth_stop_advertising(void) { if (bluetooth_native) native_send(CFSTR("stopAdvertising"), NULL, NativeIgnore, 0, NULL, NULL, false); }
 
 static const TKPBluetoothInterface darwin_bluetooth = {
-    .size = sizeof(TKPBluetoothInterface), .version = kTKPBluetoothPublishVersion,
+    .size = sizeof(TKPBluetoothInterface), .version = kTKPBluetoothVersion,
     .setHandler = bluetooth_set_handler, .state = bluetooth_state,
     .startScan = bluetooth_start_scan, .stopScan = bluetooth_stop_scan,
     .connect = bluetooth_connect, .disconnect = bluetooth_disconnect,
@@ -378,4 +380,5 @@ static const TKPBluetoothInterface darwin_bluetooth = {
     .setServerHandler = bluetooth_set_server_handler, .publishServices = bluetooth_publish,
     .unpublishServices = native_unpublish, .startAdvertising = native_advertise, .stopAdvertising = bluetooth_stop_advertising,
     .notify = native_notify, .publishServicesAsync = bluetooth_publish_async,
+    .gattClient = &darwin_gatt_client, .gattServer = &darwin_gatt_server, .l2cap = &darwin_l2cap,
 };

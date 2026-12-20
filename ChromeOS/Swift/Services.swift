@@ -13,7 +13,6 @@ private let installed: Void = {
     extensions.location = chromeLocationTable()
     extensions.permissions = chromePermissionsTable
     extensions.bluetooth = installBluetooth(TKPChromeOSGetInterface(UInt32(kTKPVersion))!, preferFloss: true)
-    extensions.bluetoothPublish = bluetoothPublishTable
     extensions.shutdown = { shutdownWiFi(); shutdownBluetooth(); shutdownDesktop(); shutdownLocationPermissions() }
     TKPChromeOSSetExtensions(&extensions)
 }()

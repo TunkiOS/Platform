@@ -42,7 +42,6 @@ static const void *service_extension(const TKPLinuxExtensions *services, const c
         return version == kTKPWiFiVersion ? services->wifi : NULL;
     }
     if (services->bluetooth && strcmp(name, kTKPBluetoothExtension) == 0) {
-        if (version == kTKPBluetoothPublishVersion) return services->bluetoothPublish;
         return version == kTKPBluetoothVersion ? services->bluetooth : NULL;
     }
     if (services->secrets && strcmp(name, kTKPSecretsExtension) == 0) return services->secrets;

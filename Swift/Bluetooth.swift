@@ -261,7 +261,7 @@ public final class BluetoothCentral {
         self.delegate = delegate
         var handler = TKPBluetoothHandler(size: UInt32(MemoryLayout<TKPBluetoothHandler>.size), context: Unmanaged.passUnretained(self).toOpaque(),
                                           stateChanged: nil, deviceDiscovered: nil, connected: nil, disconnected: nil,
-                                          servicesDiscovered: nil, characteristicsDiscovered: nil, valueUpdated: nil, writeFinished: nil)
+                                          servicesDiscovered: nil, characteristicsDiscovered: nil, valueUpdated: nil, writeFinished: nil, mtuChanged: nil)
         handler.stateChanged = { context, _ in
             let central = Unmanaged<BluetoothCentral>.fromOpaque(context!).takeUnretainedValue()
             central.delegate?.centralDidUpdateState(central)

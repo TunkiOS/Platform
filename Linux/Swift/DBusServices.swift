@@ -227,7 +227,6 @@ private let installed: Void = {
     extensions.desktop = desktopTable
     extensions.wifi = wifiTable
     extensions.bluetooth = installBluetooth(TKPLinuxGetInterface(UInt32(kTKPVersion))!, preferFloss: false)
-    extensions.bluetoothPublish = bluetoothPublishTable
     extensions.shutdown = { shutdownBluetooth() }
     TKPLinuxSetExtensions(&extensions)
 }()

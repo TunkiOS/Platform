@@ -275,12 +275,11 @@ public func installBluetooth(_ core: UnsafePointer<TKPInterface>, preferFloss: B
     if bluetooth == nil { bluetooth = BluetoothProvider(core, preferFloss: preferFloss) }
     return bluetoothTable
 }
-public let bluetoothPublishTable = makeBluetoothTable(UInt32(kTKPBluetoothPublishVersion))
-private let bluetoothTable = makeBluetoothTable(UInt32(kTKPBluetoothVersion))
-private func makeBluetoothTable(_ version: UInt32) -> UnsafePointer<TKPBluetoothInterface> {
+private let bluetoothTable = makeBluetoothTable()
+private func makeBluetoothTable() -> UnsafePointer<TKPBluetoothInterface> {
     var value = TKPBluetoothInterface()
-    value.size = version == 1 ? UInt32(MemoryLayout<TKPBluetoothInterface>.offset(of: \TKPBluetoothInterface.publishServicesAsync)!) : UInt32(MemoryLayout<TKPBluetoothInterface>.size)
-    value.version = version
+    value.size = UInt32(MemoryLayout<TKPBluetoothInterface>.size)
+    value.version = UInt32(kTKPBluetoothVersion)
     value.setHandler = { bluetooth.setHandler($0) }
     value.state = { bluetooth.state() }
     value.startScan = { services, count, duplicates in
@@ -308,11 +307,9 @@ private func makeBluetoothTable(_ version: UInt32) -> UnsafePointer<TKPBluetooth
         guard let list = publishedServices(services, count) else { return .invalid }
         return bluetooth.publish(list)
     }
-    if version >= 2 {
-        value.publishServicesAsync = { request, services, count in
-            guard let list = publishedServices(services, count) else { return .invalid }
-            return bluetooth.publishAsync(request, list)
-        }
+    value.publishServicesAsync = { request, services, count in
+        guard let list = publishedServices(services, count) else { return .invalid }
+        return bluetooth.publishAsync(request, list)
     }
     value.unpublishServices = { bluetooth.unpublish() }
     value.startAdvertising = { name, services, count in
