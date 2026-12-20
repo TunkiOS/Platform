@@ -61,11 +61,7 @@ int main(int argc, char **argv) {
     CHECK(table->windowCreate(&config, &window) == kTKPStatusSuccess && window);
     TKPSurfaceKind kind;
     void *surface = table->windowNativeSurface(window, &kind);
-#ifdef EXPECT_SDL
-    CHECK(kind == kTKPSurfaceSDL && surface);
-#else
     CHECK(kind == kTKPSurfaceNone && !surface);
-#endif
     table->windowDestroy(window);
 
     const TKPMetalInterface *metal = table->extension(kTKPMetalExtension, kTKPMetalVersion);
