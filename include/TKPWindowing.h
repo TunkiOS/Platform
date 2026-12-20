@@ -8,7 +8,7 @@
 #ifndef TKP_WINDOWING_H
 #define TKP_WINDOWING_H
 
-#include "TKP.h"
+#include "TKPScenes.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -60,6 +60,70 @@ typedef TKP_ENUM(int32_t, TKPClipboardKind) {
     kTKPClipboardSelection = 1,
 };
 
+typedef TKP_OPTIONS(uint32_t, TKPWindowCapabilities) {
+    kTKPWindowCapabilityIndependent = 1 << 0,
+    kTKPWindowCapabilityPosition = 1 << 1,
+    kTKPWindowCapabilityResize = 1 << 2,
+    kTKPWindowCapabilityMoveMonitor = 1 << 3,
+    kTKPWindowCapabilityModePreference = 1 << 4,
+    kTKPWindowCapabilityInput = 1 << 5,
+    kTKPWindowCapabilityNativeSurface = 1 << 6,
+    kTKPWindowCapabilitySoftwarePresentation = 1 << 7,
+};
+
+typedef struct TKPSceneWindowConfiguration {
+    uint32_t size;
+    TKPWindowConfig window;
+    /** Null selects the default interactive scene. */
+    TKPSceneRef scene;
+    /** Zero inherits the scene placement preference. */
+    TKPMonitorID monitor;
+    TKPWindowRole role;
+    TKPWindowRef parent;
+    TKPRect anchor;
+} TKPSceneWindowConfiguration;
+
+typedef uint64_t TKPWindowID;
+typedef TKP_ENUM(int32_t, TKPSurfaceState) {
+    kTKPSurfaceStateUnavailable = 0,
+    kTKPSurfaceStateReady = 1,
+    kTKPSurfaceStateInvalidating = 2,
+};
+
+typedef struct TKPWindowInfo {
+    uint32_t size;
+    TKPWindowID identifier;
+    TKPSceneRef scene;
+    TKPMonitorID preferredMonitor, actualMonitor;
+    TKPWindowCapabilities capabilities;
+    uint64_t surfaceGeneration;
+    TKPSurfaceState surfaceState;
+    /** Whether the logical window has a native or virtual host. */
+    bool ready;
+} TKPWindowInfo;
+
+typedef struct __TKPSurfaceLease *TKPSurfaceLeaseRef;
+typedef struct TKPNativeSurface {
+    uint32_t size;
+    TKPSurfaceKind kind;
+    void *handle;
+    uint64_t generation;
+    uint32_t pixelWidth, pixelHeight;
+} TKPNativeSurface;
+
+/** Synchronous invalidation on the native surface-owning thread. Stop all
+ * rendering to this lease and release it before returning. It must not
+ * wait for the PAL event pump or initiate UI calls. */
+typedef void (*TKPSurfaceInvalidation)(void *context, TKPSurfaceLeaseRef lease);
+
+typedef struct TKPWindowingHandler {
+    uint32_t size;
+    void *context;
+    void (*finished)(void *context, uint64_t request, TKPWindowRef window, TKPStatus status);
+    /** Window state and surface generation changed. Borrowed during callback. */
+    void (*changed)(void *context, TKPWindowRef window, const TKPWindowInfo *info);
+} TKPWindowingHandler;
+
 typedef struct TKPWindowingInterface {
     uint32_t size;
     uint32_t version;
@@ -98,6 +162,21 @@ typedef struct TKPWindowingInterface {
     TKPStatus (*dragCopyData)(const char *mimeType, void **data, size_t *length);
     /** Says what the window will do with the drag in progress; called while handling a drag event. */
     void (*acceptDrag)(TKPWindowRef window, TKPDragOperations operation);
+
+    /** Scene-aware asynchronous creation and placement. */
+    TKPStatus (*startSceneWindows)(const TKPWindowingHandler *handler);
+    /** Stops reporting callbacks. Pending native requests may still complete. */
+    void (*stopSceneWindows)(void);
+    TKPStatus (*createInScene)(uint64_t request, const TKPSceneWindowConfiguration *configuration, TKPWindowRef *window);
+    TKPStatus (*info)(TKPWindowRef window, TKPWindowInfo *info);
+    TKPStatus (*assignMonitor)(uint64_t request, TKPWindowRef window, TKPMonitorID monitor);
+    TKPStatus (*preferMode)(uint64_t request, TKPWindowRef window, TKPMonitorModeID mode, double refreshRate);
+    /** Acquires only a ready generation, or returns unavailable. The invalidation callback is required.
+     * Acquisition and release are thread-safe; invalidation is synchronous with native destruction. */
+    TKPStatus (*acquireSurface)(TKPWindowRef window, TKPSurfaceInvalidation invalidate, void *context,
+                                TKPNativeSurface *surface, TKPSurfaceLeaseRef *lease);
+    void (*releaseSurface)(TKPSurfaceLeaseRef lease);
+
 } TKPWindowingInterface;
 
 #ifdef __cplusplus
