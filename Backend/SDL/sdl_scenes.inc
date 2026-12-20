@@ -95,6 +95,7 @@ static bool desktop_wayland(void) {
 static bool desktop_presentation(TKPWindowRef window) {
     return window->scene && window->scene->role == kTKPSceneRolePresentation;
 }
+static TKPSceneCapabilities desktop_scene_capabilities(void) { return scene_capabilities; }
 static TKPWindowCapabilities desktop_window_capabilities(TKPWindowRef window) {
     TKPWindowCapabilities result = kTKPWindowCapabilityIndependent | kTKPWindowCapabilityResize |
         kTKPWindowCapabilityNativeSurface | kTKPWindowCapabilitySoftwarePresentation;
