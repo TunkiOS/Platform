@@ -12,6 +12,7 @@ project(TunkiPlatform VERSION 1.0 LANGUAGES C)
 # Linux, Android (the NDK's toolchain file), ChromeOS and macOS.
 #
 # Options:
+#   TKP_BUILD_SDL     build the shared SDL3 provider (default OFF)
 #   TKP_BUILD_SWIFT   build the Swift layer too (Ninja generator). It needs the Bluetooth package:
 #                     an installed one found with find_package(Bluetooth), or a Bluetooth
 #                     target already in the build; with TKP_FETCH_BLUETOOTH it is fetched (default OFF)
@@ -24,6 +25,7 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
 else()
   set(_tkp_top_level OFF)
 endif()
+option(TKP_BUILD_SDL "Build the shared SDL3 platform library" OFF)
 option(TKP_BUILD_SWIFT "Build the Swift layer" OFF)
 option(TKP_FETCH_BLUETOOTH "Fetch the Bluetooth package when the Swift layer needs it and none is found" OFF)
 option(TKP_BUILD_TESTS "Build the platform layer's C tests" ${_tkp_top_level})
@@ -64,6 +66,24 @@ if(CMAKE_SYSTEM_NAME MATCHES "Linux|Android")
   target_link_options(TKPPOSIX PRIVATE -Wl,-soname,libTunkiPlatform.so)
 elseif(APPLE)
   set_target_properties(TKPPOSIX PROPERTIES INSTALL_NAME_DIR "@rpath" BUILD_WITH_INSTALL_NAME_DIR ON)
+endif()
+
+if(TKP_BUILD_SDL)
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(SDL3 REQUIRED IMPORTED_TARGET sdl3>=3.2)
+  add_library(TKPSDL SHARED Backend/Core/core.c Backend/Core/log.c Backend/Core/midi.c Backend/SDL/entry.c)
+  add_library(TunkiPlatform::SDL ALIAS TKPSDL)
+  target_include_directories(TKPSDL PRIVATE Backend/Core/include)
+  target_compile_definitions(TKPSDL PRIVATE TKP_SDL)
+  target_compile_options(TKPSDL PRIVATE -Wall -Wextra)
+  target_link_libraries(TKPSDL PUBLIC TKPHeaders PRIVATE Threads::Threads PkgConfig::SDL3 ${CMAKE_DL_LIBS})
+  if(UNIX AND NOT APPLE)
+    target_link_libraries(TKPSDL PRIVATE m)
+  endif()
+  set_target_properties(TKPSDL PROPERTIES OUTPUT_NAME TunkiPlatformSDL C_VISIBILITY_PRESET hidden)
+  install(TARGETS TKPSDL EXPORT TunkiPlatformTargets
+    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 endif()
 
 if(TKP_BUILD_SWIFT)

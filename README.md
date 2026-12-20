@@ -17,8 +17,9 @@ provide its own: Linux, Android, ChromeOS, PureDarwin, or a test double.
   libasound or the sequencer is missing, as on the Mac, that extension is
   absent. Its `org.tunki.log` extension writes to the unified log on Apple
   systems, to the journal where systemd is present (opened at run time
-  too) and to `syslog` otherwise (`Posix/tkp_log.c`). No Bluetooth or Wi-Fi
-  backend is in it.
+  too) and to `syslog` otherwise (`Posix/tkp_log.c`).
+- `Backend/` is the reusable SDL3 provider, built on the POSIX core.
+  `Linux/` composes it with Linux-specific Swift DBus services.
 - `Loader/` is a small host-side loader for programs not written in Swift.
 - `Swift/` is the Swift side: a `Platform` protocol, and `CPlatform`, which
   loads a platform library by path and adapts its table to the protocol.
@@ -78,7 +79,7 @@ names. `Swift/Bluetooth.swift` is the radio as objects with delegates
 the shape the system frameworks and portable contracts use, over the table's
 request numbers. The table carries UUIDs as text; the Swift side turns them
 into `BluetoothUUID` from the MIT-licensed `Bluetooth` package (the layer's one
-dependency, re-exported), shortened so that `"180D"` and its 128-bit form are
+dependency of the Swift consumer layer, re-exported), shortened so that `"180D"` and its 128-bit form are
 equal. `Swift/Windowing.swift` and `Swift/Permissions.swift` wrap
 those two extensions.
 
@@ -86,7 +87,8 @@ those two extensions.
 
 - **SwiftPM:** `Package.swift` has `CTKP` (the headers and the host
   loader), `TunkiPlatform` (the Swift layer) and `TunkiPlatformPOSIX` (the
-  platform library, as a dynamic product). `swift run tkp-swift-tests
+  platform library, as a dynamic product), plus the opt-in `TunkiPlatformSDL` and `TunkiPlatformLinux`
+  dynamic products. Use Swift 6.4 for the package with traits and the DBus dependency. `swift run tkp-swift-tests
   .build/debug/libTunkiPlatformPOSIX.dylib` runs the Swift tests against it.
 - **CMake:** `CMakeLists.txt` builds `libTunkiPlatform.so` (or
   `.dylib`) as `TunkiPlatform::POSIX`, the loader as `TunkiPlatform::Loader`
@@ -98,6 +100,68 @@ those two extensions.
 - **Scripts:** `Scripts/build-platform.sh` is the shortest way to one library
   for one target, and `Scripts/test-platform.sh` runs every test and the ABI
   check.
+
+## Linux backend
+
+Build the Linux dynamic library with Swift 6.4 and SDL3 3.2 or newer
+(`libsdl3-dev` and `pkgconf` on Debian Trixie).
+
+```sh
+swift build --product TunkiPlatformLinux --traits Linux
+```
+
+The output is `libTunkiPlatformLinux.so`. The existing `CPlatform` or
+`TKPLibraryOpen` loads it by path, using the same C ABI as the POSIX library.
+
+| Trait | Provider |
+|---|---|
+| `LinuxCore` | POSIX loop, timers, descriptor watches, storage, logging, ALSA MIDI when available and headless windows |
+| `SDL` | Shared SDL3 native windows, display links and pixel presentation, keyboard, mouse, touch and IME events, clipboard text, sound streams and gamepads |
+| `DBus` | LinuxCore plus PureSwift DBus (as in Perry), querying NetworkManager Wi-Fi state and power, desktop portal appearance and UPower battery status |
+| `Linux` | LinuxCore, SDL and DBus |
+
+All are opt-in. The SDL and DBus traits can be built independently. For Linux with SDL
+and without DBus, use `--traits LinuxCore,SDL`. Without LinuxCore the Linux
+library returns no interface. The POSIX product and Swift consumer work
+without linking SDL3 or DBus.
+The desktop and Wi-Fi tables currently expose subsets of their services.
+Their other function pointers are null. The SDL window surface is an
+`SDL_Window *` (`kTKPSurfaceSDL`), which a renderer can use directly. Native
+video is pumped on the PAL thread, with an 8 ms maximum polling interval
+while SDL is active. On Wayland, window positioning and activation are
+subject to the compositor's policy.
+
+### Shared SDL backend
+
+Other platforms can load SDL on its own as `TunkiPlatformSDL`, with native
+windows, event handling, audio, gamepads and the shared POSIX services, including logging and ALSA MIDI when available. This
+provider has no DBus linkage. Linux uses the same underlying `TKPBackendCore` table and adds
+system-specific services. The SDL library identifies itself as `sdl`.
+
+```sh
+swift build --product TunkiPlatformSDL --traits SDL
+cmake -S . -B build -DTKP_BUILD_SDL=ON
+cmake --build build --target TKPSDL
+```
+
+CMake exposes the shared provider as `TunkiPlatform::SDL`.
+
+### Docker
+
+The Dockerfile uses the Swift Debian image and installs the system SDL3
+headers, runtime and build tools. It builds with the `Linux` trait. The
+container's default command runs headless smoke tests for both providers
+using SDL's dummy video and audio drivers, as well as the LinuxCore and
+disabled trait configurations.
+
+```sh
+docker build -t tunki-platform-linux .
+docker run --rm tunki-platform-linux
+```
+
+From a Linux desktop with the dependencies installed, `Scripts/test-linux.sh`
+runs the same test. Actual Wi-Fi and desktop settings require the host's
+NetworkManager, UPower and desktop portal services on their respective buses.
 
 ## The C contract's rules
 
@@ -172,21 +236,13 @@ loader at all. What Swift is good for is the code that uses it, so the Swift
 protocol sits on top of the table, inside the consumer: the frameworks see
 `Platform`, never a function pointer, and a test double needs no library.
 
-## Not done
+## Remaining capabilities
 
-Only the headless POSIX backend exists. It implements the core (with
-descriptor watching and a pollable loop), `display`, `storage` (files, in
-`TKP_STORAGE_DIRECTORY` or `~/.local/share/tunki-platform`), and `windowing`
-as records: states, parents, cursors and typed clipboard data are kept and
-returned, but nothing is shown. `network` has a header and no backend;
-`bluetooth`, `wifi`, `desktop`, `secrets`, `location`, `accessibility`,
-`input` and `audio` have headers only. `permissions` is provided by the
-POSIX library (allowing what the headless platform has). The Bluetooth objects
-are tested against a scripted radio; `wifi` has a protocol and no adapter
-over its table yet (BlueZ and NetworkManager or wpa_supplicant are the Linux
-candidates, the Android APIs on Android). No window or input comes from a real display
-yet (SDL3, Wayland, an Android surface, Argon on PureDarwin), so the pointer,
-key, scroll, gesture, composition and drag events have producers nowhere and
-the conversion of those events to Swift is untested. The ELF build is
-written but not run here, which has no Linux or Android sysroot installed;
-the library is built and tested for the Mac, with the same source.
+The Linux library offers SDL3 windowing, display, keyboard, mouse and touch events,
+IME, audio and gamepads, plus the DBus-backed queries listed above. Bluetooth,
+Wi-Fi scanning and joining, notifications, secrets, location, accessibility,
+sensor readings, local network service advertising, advanced drag
+and clipboard support still need providers. The headless POSIX library continues
+to provide core, descriptor watching, display, storage, windowing records and
+permissions. Wi-Fi has a protocol and still needs a Swift consumer adapter over
+its table. Android and PureDarwin still need native providers.

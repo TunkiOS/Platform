@@ -18,4 +18,9 @@ if(TARGET TunkiPlatform::TKPPOSIX AND NOT TARGET TunkiPlatform::POSIX)
   target_link_libraries(TunkiPlatform::POSIX INTERFACE TunkiPlatform::TKPPOSIX)
 endif()
 
+if(TARGET TunkiPlatform::TKPSDL AND NOT TARGET TunkiPlatform::SDL)
+  add_library(TunkiPlatform::SDL INTERFACE IMPORTED)
+  target_link_libraries(TunkiPlatform::SDL INTERFACE TunkiPlatform::TKPSDL)
+endif()
+
 check_required_components(TunkiPlatform)

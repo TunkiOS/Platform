@@ -1,0 +1,15 @@
+# Linux build and smoke-test environment, using Debian's packaged SDL3.
+ARG SWIFT_IMAGE=swift:6.4.4-trixie
+FROM ${SWIFT_IMAGE}
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+        ca-certificates git clang cmake ninja-build pkgconf libsdl3-dev dbus-daemon \
+ && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /src
+COPY . .
+
+RUN swift build --product TunkiPlatformLinux --traits Linux
+
+CMD ["bash", "Scripts/test-linux.sh"]
