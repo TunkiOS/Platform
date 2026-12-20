@@ -46,6 +46,7 @@ struct CatalogOperation {
     let index: UInt32
     let width: UInt32
     let height: UInt32
+    let metadata: Metadata?
     init?(_ pointer: UnsafePointer<TKPMediaLibraryRequest>?) {
         guard let pointer, pointer.pointee.size >= MemoryLayout<TKPMediaLibraryRequest>.size else { return nil }
         let value = pointer.pointee
@@ -58,6 +59,10 @@ struct CatalogOperation {
         asset = string(value.asset); collection = string(value.collection); name = string(value.name)
         collectionKind = value.collectionKind; kinds = value.kinds; index = value.index
         width = value.width; height = value.height
+        if let metadata = value.metadata {
+            guard metadata.pointee.size >= MemoryLayout<TKPMediaMetadata>.size else { return nil }
+            self.metadata = Metadata(metadata.pointee)
+        } else { metadata = nil }
     }
 }
 
@@ -100,6 +105,11 @@ final class MediaSession {
     let handler: TKPMediaLibraryHandler?
     private var timer: DispatchSourceTimer?
     private let background = PendingWork()
+    private var watcher: CatalogWatch?
+    private var rescanPending = false
+    private var thumbnails: [String: Thumbnail] = [:]
+    private var thumbnailOrder: [String] = []
+    private var thumbnailBytes = 0
 
     init(core: UnsafePointer<TKPInterface>, application: String, directory: String, handler: TKPMediaLibraryHandler?) throws {
         let context = try SharedFileCatalog.storage(application: application, directory: directory)
@@ -110,6 +120,7 @@ final class MediaSession {
     }
 
     func start() {
+        watcher = CatalogWatch(queue: work.worker) { [weak self] in self?.scheduleRescan() }
         let timer = DispatchSource.makeTimerSource(queue: work.worker)
         timer.schedule(deadline: .now(), repeating: .seconds(60), leeway: .seconds(10))
         timer.setEventHandler { [weak self] in
@@ -118,7 +129,7 @@ final class MediaSession {
             do {
                 try background.check()
                 try catalog.reconcileStandardRoots(SharedFileCatalog.standardRoots?() ?? standardMediaRoots())
-                try catalog.refresh(work: background)
+                try refresh(work: background)
                 notifyIfChanged(old)
             } catch {}
         }
@@ -130,11 +141,54 @@ final class MediaSession {
         background.cancel()
         timer?.cancel(); timer = nil
         work.stop()
+        work.worker.async { [self] in watcher?.stop(); watcher = nil }
+    }
+
+    private func refresh(work: PendingWork) throws {
+        watcher?.begin()
+        defer { watcher?.finish() }
+        try catalog.refresh(work: work, watch: { [weak self] in self?.watcher?.watch($0) })
+    }
+
+    private func scheduleRescan() {
+        guard !rescanPending else { return }
+        rescanPending = true
+        work.worker.asyncAfter(deadline: .now() + .milliseconds(500)) { [weak self] in
+            guard let self else { return }
+            self.rescanPending = false
+            let old = self.catalog.revision
+            do {
+                try self.background.check()
+                try self.refresh(work: self.background)
+                self.notifyIfChanged(old)
+            } catch {}
+        }
+    }
+
+    private func preview(_ asset: CatalogAsset, width: UInt32, height: UInt32, work: PendingWork) throws -> Thumbnail {
+        let key = "\(asset.id):\(asset.file.modified):\(width):\(height)"
+        if let cached = thumbnails[key] {
+            thumbnailOrder.removeAll { $0 == key }; thumbnailOrder.append(key)
+            return cached
+        }
+        let image = try thumbnail(asset, store: store, width: width, height: height, work: work)
+        let capacity = 32 * 1024 * 1024
+        if image.bytes.count <= capacity {
+            while thumbnailBytes + image.bytes.count > capacity || thumbnailOrder.count >= 128 {
+                guard let oldest = thumbnailOrder.first else { break }
+                thumbnailOrder.removeFirst()
+                thumbnailBytes -= thumbnails.removeValue(forKey: oldest)?.bytes.count ?? 0
+            }
+            thumbnails[key] = image; thumbnailOrder.append(key); thumbnailBytes += image.bytes.count
+        }
+        return image
     }
 
     func notifyIfChanged(_ old: UInt64) {
         let revision = catalog.revision
-        guard revision != old, let handler, let changed = handler.changed else { return }
+        guard revision != old else { return }
+        thumbnails.removeAll(); thumbnailOrder.removeAll(); thumbnailBytes = 0
+        guard let handler, let changed = handler.changed else { return }
         onPump(work.core) { [weak self] in
             guard let self, self.work.active else { return }
             changed(handler.context, revision)
@@ -170,17 +224,20 @@ final class MediaSession {
         case .addRoot:
             guard let file = request.file else { throw AccessFailure(.invalid) }
             try catalog.addRoot(file)
-            try catalog.refresh(work: pending)
+            try refresh(work: pending)
         case .removeRoot:
             guard let file = request.file else { throw AccessFailure(.invalid) }
-            try catalog.removeRoot(file)
+            try catalog.removeRoot(file, exclude: true)
         case .refresh:
             try catalog.reconcileStandardRoots(SharedFileCatalog.standardRoots?() ?? standardMediaRoots())
-            try catalog.refresh(work: pending)
+            try refresh(work: pending)
         case .thumbnail:
             guard let id = request.asset else { throw AccessFailure(.invalid) }
             let asset = try catalog.asset(id)
-            return CatalogReply(thumbnail: try thumbnail(asset, store: store, width: request.width, height: request.height, work: pending))
+            return CatalogReply(thumbnail: try preview(asset, width: request.width, height: request.height, work: pending))
+        case .editMetadata:
+            guard let asset = request.asset, let metadata = request.metadata else { throw AccessFailure(.invalid) }
+            try catalog.edit(asset, metadata: metadata, work: pending)
         case .delete:
             guard let asset = request.asset else { throw AccessFailure(.invalid) }
             try catalog.delete(asset)
@@ -190,7 +247,7 @@ final class MediaSession {
             let mime = mimeType(sourcePath)
             guard mediaKind(mime) != nil else { throw AccessFailure(.unsupported) }
             _ = try store.copy(source: file, destination: destination, name: request.name ?? leafName(sourcePath), work: pending)
-            try catalog.refresh(work: pending)
+            try refresh(work: pending)
         case .createCollection, .renameCollection, .deleteCollection, .addToCollection, .removeFromCollection, .moveInCollection:
             try catalog.mutateCollection(request)
         case .requestAccess:
@@ -213,6 +270,7 @@ private let mediaTable: UnsafePointer<TKPMediaLibraryInterface> = {
     value.size = UInt32(MemoryLayout<TKPMediaLibraryInterface>.size)
     value.version = UInt32(kTKPMediaLibraryVersion)
     value.start = { application, directory, handler in
+        CallbackQueue.shared.start()
         guard let core = SharedFileCatalog.core, let application = string(application), let directory = string(directory),
               SharedFileCatalog.mediaSession == nil,
               handler == nil || handler!.pointee.size >= MemoryLayout<TKPMediaLibraryHandler>.size else { return .invalid }
@@ -224,7 +282,13 @@ private let mediaTable: UnsafePointer<TKPMediaLibraryInterface> = {
         } catch { return status(for: result(for: error)) }
     }
     value.stop = { SharedFileCatalog.mediaSession?.stop(); SharedFileCatalog.mediaSession = nil; SharedFileCatalog.releaseContext() }
-    value.capabilities = { [.query, .roots, .thumbnail, .import, .delete, .collections, .changes] }
+    value.capabilities = {
+        var result: TKPMediaLibraryCapabilities = [.query, .roots, .thumbnail, .import, .delete, .collections, .changes]
+        #if MediaTags
+        result.insert(.editMetadata)
+        #endif
+        return result
+    }
     value.access = { _ in SharedFileCatalog.mediaSession == nil ? .unavailable : .allowed }
     value.perform = { number, operation, callback, context in
         guard let session = SharedFileCatalog.mediaSession, let request = CatalogOperation(operation), let callback else { return .invalid }
@@ -236,8 +300,7 @@ private let mediaTable: UnsafePointer<TKPMediaLibraryInterface> = {
               output.pointee.size >= MemoryLayout<TKPFileDescriptor>.size else { return .invalid }
         do {
             let file = try session.work.worker.sync {
-                let asset = try session.catalog.asset(identifier)
-                return try session.store.open(asset.file.reference, mode: mode)
+                try session.catalog.open(identifier, mode: mode)
             }
             output.pointee = file
             return .success
