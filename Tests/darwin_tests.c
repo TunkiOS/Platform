@@ -5,6 +5,7 @@
 #include "TKPDesktop.h"
 #include "TKPMediaLibrary.h"
 #include "TKPDisplay.h"
+#include "TKPMetal.h"
 #include "TKPPermissions.h"
 #include "TKPSecrets.h"
 #include "TKPWiFi.h"
@@ -66,6 +67,11 @@ int main(int argc, char **argv) {
     CHECK(kind == kTKPSurfaceNone && !surface);
 #endif
     table->windowDestroy(window);
+
+    const TKPMetalInterface *metal = table->extension(kTKPMetalExtension, kTKPMetalVersion);
+    CHECK(metal && metal->size == sizeof *metal && metal->version == kTKPMetalVersion);
+    CHECK(!table->extension(kTKPMetalExtension, 0));
+    CHECK(table->extension(kTKPMetalExtension, 2) == metal);
 
     const TKPWiFiInterface *wifi = table->extension(kTKPWiFiExtension, 1);
 #ifdef EXPECT_WIFI

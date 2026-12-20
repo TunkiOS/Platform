@@ -56,6 +56,7 @@ each its own table and header, and null when it has none:
 | Name | Header | For |
 |---|---|---|
 | `org.tunki.display` | `TKPDisplay.h` | Frame timing (a display link) and showing a frame; what the compositor under QuartzCore needs |
+| `org.tunki.metal` | `TKPMetal.h` | Device selection, resource and pipeline creation, command encoding, submission and completion |
 | `org.tunki.monitors` | `TKPMonitors.h` | Stable monitor identities, immutable topology snapshots, modes, and supported global configuration |
 | `org.tunki.scenes` | `TKPScenes.h` | Application scene lifecycle, interactive and presentation roles, and window membership |
 | `org.tunki.bluetooth` | `TKPBluetooth.h` | Scanning, connecting and GATT as a central, and advertising; what Core Bluetooth is built on |
@@ -510,6 +511,34 @@ Build the shared catalog smoke test with
 `swift run --traits MediaLibrary tkp-file-catalog-tests`. With the optional
 C libraries installed, use `--traits MediaJPEG,MediaPNG,MediaTags` to exercise
 metadata and thumbnail providers too.
+
+## Metal devices
+
+Use `extension(kTKPMetalExtension, kTKPMetalVersion)` to obtain the
+`TKPMetalInterface`. Check the returned size and version before calling
+`openDevice`. Index zero requests the default device. The extension can
+exist on a machine with no usable driver, in which case opening the device
+returns an error.
+
+Darwin looks for `TKPMetalOpenDevice` in
+`/usr/lib/libTKPMetalNative.dylib` and then
+`/usr/lib/libTKPMetalAirJITD.dylib`. Other POSIX hosts load
+`libmetal2vulkan.so` and require ABI 11. Driver libraries are discovered
+once per process. The PAL chooses the provider when opening each device.
+Use that device's operations and capabilities for all its children. A null
+function pointer means unsupported. A failed command stays on its original
+device and is never replayed.
+
+Each returned resource has a matching release. Ending an encoder consumes
+it even if the operation fails. Release an encoder directly only when
+discarding it. Free provider error messages with `string_free`, finish
+pending callbacks and release child resources before releasing the device.
+Keep the PAL loaded throughout.
+
+Run `ctest -R tkp_metal_tests` in a configured CMake test build for the
+selection and failure tests. Run `./tkp_metal_tests live` with a provider
+installed for the 4096-byte blit check. The [driver build and hardware
+checks](https://github.com/TunkiOS/drivers) cover the Temple pipelines.
 
 ## Monitors, scenes and windows
 
