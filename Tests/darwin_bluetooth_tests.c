@@ -283,6 +283,11 @@ static void mock_native_request(MockConnection *peer, xpc_object_t message) {
         CHECK(native_integer(native_get(fields, CFSTR("handle")), 0) == (instance_test ? 7 : 3));
         CHECK(CFDataGetLength(native_get(fields, CFSTR("value"))) == 3);
         mock_emit(peer, id, CFSTR("success"), NULL, false);
+    } else if (native_get(request, CFSTR("readRSSI"))) {
+        int value = -43;
+        CFNumberRef number = CFNumberCreate(NULL, kCFNumberIntType, &value);
+        mock_emit(peer, id, CFSTR("rssi"), number, true);
+        CFRelease(number);
     } else if (native_get(request, CFSTR("discoverDescriptors"))) {
         CFMutableDictionaryRef descriptor = native_dictionary();
         native_put_string(descriptor, CFSTR("uuid"), instance_test ? "2901" : "2902"); native_put_integer(descriptor, CFSTR("handle"), instance_test ? 8 : 4);
@@ -444,13 +449,21 @@ static void instance_invalidated(void *context, const char *peer) {
     (void)context; CHECK(!strcmp(peer, native_peer)); instance_invalidations++;
 }
 
+static unsigned instance_rssi_reads;
+static void instance_rssi(void *context, uint64_t token, const char *peer, int32_t rssi, TKPGATTResult result) {
+    (void)context;
+    CHECK(token == 19 && !strcmp(peer, native_peer) && rssi == -43 && result.status == kTKPStatusSuccess);
+    instance_rssi_reads++;
+}
+
 static void test_instances(void) {
     instance_test = true;
     const TKPGATTClientInterface *gatt = darwin_bluetooth.gattClient;
     CHECK(darwin_bluetooth.version == kTKPBluetoothVersion && gatt);
     TKPGATTClientHandler handler = {.size = sizeof handler, .discovered = instance_discovered,
-                                    .valueUpdated = instance_value, .writeFinished = instance_written, .notificationsChanged = instance_notification, .databaseInvalidated = instance_invalidated};
+                                    .valueUpdated = instance_value, .writeFinished = instance_written, .notificationsChanged = instance_notification, .databaseInvalidated = instance_invalidated, .rssiRead = instance_rssi};
     gatt->setHandler(&handler);
+    CHECK(gatt->readRSSI(19, native_peer) == kTKPStatusSuccess); pump_until(&instance_rssi_reads, 1);
     CHECK(gatt->discoverServices(10, native_peer, true) == kTKPStatusSuccess); pump_until(&instances_discovered, 1);
     CHECK(gatt->discoverCharacteristics(11, native_peer, instance_services[1]) == kTKPStatusSuccess); pump_until(&instances_discovered, 2);
     CHECK(gatt->discoverDescriptors(12, native_peer, instance_characteristics[1]) == kTKPStatusSuccess); pump_until(&instances_discovered, 3);
