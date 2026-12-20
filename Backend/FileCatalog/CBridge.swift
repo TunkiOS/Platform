@@ -1,13 +1,13 @@
 #if FileAccess
 import CTKP
-#if SDL
+#if os(Linux) && SDL
 import CSDL3
 #endif
 
 @_cdecl("TKPSharedFileCatalogConfigure")
 public func configureSharedFileCatalog(_ core: UnsafePointer<TKPInterface>?) {
     guard let core else { return }
-    #if SDL
+    #if os(Linux) && SDL
     SharedFileCatalog.configure(core: core, picker: showSDLFilePicker)
     #else
     SharedFileCatalog.configure(core: core, picker: nil)
@@ -19,7 +19,7 @@ public func sharedFileCatalogFiles() -> UnsafePointer<TKPFilesInterface> { Share
 
 @_cdecl("TKPSharedFileCatalogDesktop")
 public func sharedFileCatalogDesktop(_ base: UnsafePointer<TKPDesktopInterface>?) -> UnsafePointer<TKPDesktopInterface> {
-    #if SDL
+    #if os(Linux) && SDL
     return SharedFileCatalog.desktop(base, openURL: { url in SDL_OpenURL(url) ? .success : .unavailable })
     #else
     return SharedFileCatalog.desktop(base)
