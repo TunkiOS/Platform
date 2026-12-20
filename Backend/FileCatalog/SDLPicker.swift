@@ -1,6 +1,6 @@
 #if os(Linux) && FileAccess && SDL
 import CTKP
-import CSDL3
+import CTKPSDL3
 import Foundation
 
 private final class SDLSelection {
