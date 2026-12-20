@@ -85,7 +85,7 @@ export XDG_RUNTIME_DIR="$work/runtime"
 mkdir -m 700 "$XDG_RUNTIME_DIR"
 export WAYLAND_DISPLAY=tkp-scenes
 weston --backend=x11 --renderer=pixman --output-count=2 --width=640 --height=480 \
-    --socket="$WAYLAND_DISPLAY" --no-config --idle-time=0 >"$work/weston.log" 2>&1 &
+    --socket="$WAYLAND_DISPLAY" --no-config --idle-time=0 --xwayland >"$work/weston.log" 2>&1 &
 weston_pid=$!
 for ((i=0; i<100; ++i)); do
     if [ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]; then break; fi
@@ -97,3 +97,14 @@ SDL_VIDEODRIVER=wayland timeout 60 "$test_binary" "$library" --two
 
 # Exercise the direct Wayland backend used by PureDarwin on the same compositor.
 timeout 60 "$work/build/tkp_wayland_scenes_tests" "$work/build/libTunkiPlatformWayland.so" --two
+
+# Xwayland's emulated RandR outputs must not advertise physical configuration.
+xwayland_display=
+for ((i=0; i<100; ++i)); do
+    xwayland_display=$(sed -n 's/.*xserver listening on display \(:[0-9]*\).*/\1/p' "$work/weston.log" | tail -1)
+    [[ -n "$xwayland_display" ]] && break
+    kill -0 "$weston_pid"
+    sleep .1
+done
+test -n "$xwayland_display"
+DISPLAY="$xwayland_display" SDL_VIDEODRIVER=x11 timeout 60 "$work/randr/tkp_randr_tests" "$work/randr/libTunkiPlatformSDL.so" --readonly
