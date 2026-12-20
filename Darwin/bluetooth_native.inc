@@ -8,7 +8,8 @@ typedef enum {
     NativeRead, NativeWrite, NativeDescriptors, NativeSubscribe, NativeDisconnect, NativePublish,
     NativeInstanceServices, NativeInstanceIncluded, NativeInstanceCharacteristics, NativeInstanceDescriptors,
     NativeInstanceRead, NativeInstanceWrite, NativeInstanceSubscribeDiscovery, NativeInstanceSubscribe, NativeInstanceRSSI,
-    NativeLocalPublish, NativeLocalUnpublish, NativeLocalNotify
+    NativeLocalPublish, NativeLocalUnpublish, NativeLocalNotify,
+    NativeChannelPublish, NativeChannelUnpublish, NativeChannelOpen, NativeChannelInfo, NativeChannelSend, NativeChannelReceive
 } NativeOperation;
 
 typedef struct NativeRequest {
@@ -64,6 +65,8 @@ static uint64_t native_instance_epoch;
 static TKPGATTClientHandler native_gatt_handler;
 static TKPGATTServerHandler native_gatt_server_handler;
 static void native_local_clear(void);
+static void native_channel_clear(void);
+static void native_channel_disconnect(const char *peer);
 
 static CFMutableDictionaryRef native_dictionary(void) {
     return CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
@@ -157,6 +160,7 @@ static NativeDevice *native_find_connection(CFTypeRef connection) {
     return NULL;
 }
 static void native_device_free(NativeDevice *device) {
+    native_channel_disconnect(device->identifier);
     free(device->identifier);
     CFRelease(device->connection); CFRelease(device->services); CFRelease(device->characteristics); CFRelease(device->instances);
     free(device);
@@ -177,6 +181,7 @@ static NativeDevice *native_add(CFTypeRef link) {
     } else {
         free(identifier);
         if (CFEqual(device->connection, connection)) return device;
+        native_channel_disconnect(device->identifier);
         CFRelease(device->connection);
         CFDictionaryRemoveAllValues(device->services); CFDictionaryRemoveAllValues(device->characteristics);
         CFDictionaryRemoveAllValues(device->instances);
@@ -219,6 +224,7 @@ static void native_clear(void) {
     bluetooth_native = false;
     native_clear_publications();
     native_local_clear();
+    native_channel_clear();
     native_publish_pending = 0;
     while (native_requests) { NativeRequest *next = native_requests->next; native_request_free(native_requests); native_requests = next; }
     while (native_devices) { NativeDevice *next = native_devices->next; native_device_free(native_devices); native_devices = next; }
@@ -393,9 +399,10 @@ static void native_published(NativeRequest *request, CFTypeRef payload, bool fai
 #include "bluetooth_gatt_client.inc"
 static void native_respond(CFTypeRef transaction, uint8_t status, const uint8_t *value, size_t length);
 #include "bluetooth_gatt_server.inc"
+#include "bluetooth_l2cap.inc"
 
 static void native_reply(NativeRequest *request, CFTypeRef payload, bool failed) {
-    if (native_instance_reply(request, payload, failed) || native_local_reply(request, payload, failed)) return;
+    if (native_instance_reply(request, payload, failed) || native_local_reply(request, payload, failed) || native_channel_reply(request, payload, failed)) return;
     TKPStatus status = failed ? kTKPStatusUnavailable : kTKPStatusSuccess;
     NativeDevice *device = native_find(request->device);
     switch (request->operation) {
@@ -542,6 +549,7 @@ static void native_event(CFTypeRef payload) {
         }
         return;
     }
+    if (native_channel_event(payload)) return;
     fields = native_get(payload, CFSTR("databaseChanged"));
     if (fields) {
         NativeDevice *device = native_find_connection(native_get(fields, CFSTR("connection")));
@@ -605,6 +613,7 @@ static void native_expire(void) {
     uint64_t generation = bluetooth_generation;
     double now = backend->monotonicTime();
     native_local_expire(now);
+    native_channel_pump();
     for (;;) {
         NativeRequest *expired = NULL;
         for (NativeRequest *request = native_requests; request; request = request->next)
