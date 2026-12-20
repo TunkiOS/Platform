@@ -3,6 +3,7 @@
 #include "TKPBluetooth.h"
 #include "TKPDesktop.h"
 #include "TKPFiles.h"
+#include "TKPMediaLibrary.h"
 #include "TKPLocation.h"
 #include "TKPPermissions.h"
 #include "TKPSecrets.h"
@@ -156,7 +157,10 @@ int main(int argc, char **argv) {
     CHECK(location->startUpdates(10) == kTKPStatusSuccess); wait_for(core, &fixes, 1);
     location->stop(); permissions->stop();
     const TKPFilesInterface *files = core->extension(kTKPFilesExtension, 1);
-    CHECK(files);
+    CHECK(files && files->version == 1 && files->start && files->perform && files->openReference);
+    const TKPMediaLibraryInterface *catalog = core->extension(kTKPMediaLibraryExtension, kTKPMediaLibraryVersion);
+    CHECK(catalog && catalog->version == 1 && catalog->perform);
+    CHECK(desktop->openURL && desktop->openURL("https://example.invalid/tunki-smoke") == kTKPStatusSuccess);
     char temp[] = "/tmp/tkp-chromeos-file-XXXXXX";
     int descriptor = mkstemp(temp); CHECK(descriptor >= 0); CHECK(write(descriptor, data, sizeof data) == sizeof data); close(descriptor);
     TKPFileDescriptor file = { .size = sizeof file };
