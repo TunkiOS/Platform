@@ -97,6 +97,7 @@ int main(void) {
     REQUIRE(monitors->copySnapshot(&snapshot) == kTKPStatusSuccess && snapshot);
     REQUIRE(snapshot->size == sizeof *snapshot && snapshot->count == 1);
     TKPMonitorID monitor = snapshot->monitors[0].identifier;
+    REQUIRE(pal->initialize(&host) == kTKPStatusSuccess);
     TKPMonitorModeID mode = snapshot->monitors[0].currentMode;
     REQUIRE(monitor && mode && snapshot->monitors[0].modeCount == 1);
     REQUIRE(snapshot->monitors[0].modes[0].identifier == mode);
@@ -260,7 +261,11 @@ int main(void) {
 
     /* Retained snapshots remain immutable and identifiers cannot alias a new session. */
     REQUIRE(snapshot->monitors[0].identifier == monitor);
+    REQUIRE(pal->windowCreate(&window_config.window, &legacy) == kTKPStatusSuccess);
+    REQUIRE(!scenes->defaultScene());
     REQUIRE(pal->initialize(&host) == kTKPStatusSuccess);
+    REQUIRE(windows->info(legacy, &window_info) == kTKPStatusSuccess && window_info.scene == scenes->defaultScene());
+    pal->windowDestroy(legacy);
     REQUIRE(monitors->copySnapshot(&later) == kTKPStatusSuccess && later->monitors[0].identifier != monitor);
     REQUIRE(display->linkCreateForMonitor(monitor, frame, NULL, &link) == kTKPStatusStale);
     monitors->destroySnapshot(later);
