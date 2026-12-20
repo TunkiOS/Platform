@@ -43,6 +43,7 @@ let package = Package(
         .trait(name: "MediaTags", description: "Native audio tag editing through TagLib", enabledTraits: ["MediaFFmpeg"]),
         .trait(name: "ChromeOSCrostini", description: "ChromeOS guest file broker", enabledTraits: ["ChromeOS"]),
         .trait(name: "LinuxCore", description: "Linux headless core and POSIX services"),
+        .trait(name: "MutterDisplayConfig", description: "GNOME Mutter display configuration over D-Bus", enabledTraits: ["SDL", "DBus"]),
         .trait(name: "WaylandOutputManagement", description: "Native Wayland output management protocol"),
         .trait(name: "XRandR", description: "Native X11 monitor configuration", enabledTraits: ["SDL"]),
         .trait(name: "SDL", description: "Shared native windows, display, audio and input via SDL3"),
@@ -104,7 +105,8 @@ let package = Package(
             path: "Backend/Core",
             cSettings: [.define("TKP_SDL", .when(traits: ["SDL"])),
                         .define("TKP_XRANDR", .when(platforms: [.linux], traits: ["XRandR"])),
-                        .define("TKP_WLR", .when(platforms: [.linux], traits: ["WaylandOutputManagement"]))],
+                        .define("TKP_WLR", .when(platforms: [.linux], traits: ["WaylandOutputManagement"])),
+                        .define("TKP_SERVICE_MONITORS", .when(platforms: [.linux], traits: ["MutterDisplayConfig"]))],
             linkerSettings: [.linkedLibrary("X11", .when(platforms: [.linux], traits: ["XRandR"])),
                              .linkedLibrary("dl", .when(platforms: [.linux, .android]))]
         ),
@@ -167,7 +169,7 @@ let package = Package(
         ),
         .target(
             name: "TKPLinuxDBus",
-            dependencies: ["CTKP", .product(name: "DBus", package: "DBus", condition: .when(traits: ["DBus"])), .target(name: "TKPFileCatalog", condition: .when(traits: ["FileAccess"]))],
+            dependencies: ["CTKP", .target(name: "TKPBackendCore", condition: .when(traits: ["MutterDisplayConfig"])), .product(name: "DBus", package: "DBus", condition: .when(traits: ["DBus"])), .target(name: "TKPFileCatalog", condition: .when(traits: ["FileAccess"]))],
             path: "Linux/DBus"
         ),
         .target(
