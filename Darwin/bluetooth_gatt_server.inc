@@ -232,8 +232,12 @@ static bool native_local_reply(NativeRequest *request, CFTypeRef payload, bool f
             if (*slot) { NativeLocalService *service = *slot; *slot = service->next; native_local_free(service); }
         }
         if (native_gatt_server_handler.unpublished) native_gatt_server_handler.unpublished(native_gatt_server_handler.context, request->token, request->instance, result);
-    } else if (!stale && native_gatt_server_handler.notificationFinished)
-        native_gatt_server_handler.notificationFinished(native_gatt_server_handler.context, request->token, request->device, request->instance, result);
+    } else if (!stale) {
+        if (native_gatt_server_handler.notificationFinished)
+            native_gatt_server_handler.notificationFinished(native_gatt_server_handler.context, request->token, request->device, request->instance, result);
+        if (native_gatt_server_handler.notificationCapacityChanged)
+            native_gatt_server_handler.notificationCapacityChanged(native_gatt_server_handler.context);
+    }
     free(domain); return true;
 }
 
@@ -342,19 +346,51 @@ static bool native_local_event(CFTypeRef payload) {
     return false;
 }
 
+static NativeSubscription *native_gatt_subscription(uint16_t handle, const char *central) {
+    NativeSubscription *subscription = native_subscriptions;
+    while (subscription && (subscription->handle != handle || strcmp(subscription->peer, central))) subscription = subscription->next;
+    return subscription;
+}
+
+static TKPStatus native_gatt_can_notify(const char *const *centrals, size_t count, TKPGATTAttributeID identifier, size_t length) {
+    const size_t maximumPending = 64;
+    if (!bluetooth_native) return kTKPStatusUnavailable;
+    if (length > 512 || count > maximumPending || (count && !centrals)) return kTKPStatusInvalid;
+    NativeLocalAttribute *attribute = native_local_attribute(identifier, 0);
+    if (!attribute) return kTKPStatusStale;
+    size_t pending = 0;
+    for (NativeRequest *request = native_requests; request; request = request->next)
+        if (request->operation == NativeLocalNotify && request->instanceEpoch == native_local_handler_epoch) pending++;
+    if (pending + count > maximumPending) return kTKPStatusNoMemory;
+    for (size_t i = 0; i < count; i++) {
+        const char *central = centrals[i];
+        if (!central || !native_find(central)) return kTKPStatusStale;
+        NativeSubscription *subscription = native_gatt_subscription(attribute->handle, central);
+        if (!subscription) return kTKPStatusInvalid;
+        for (size_t j = 0; j < i; j++) if (!strcmp(central, centrals[j])) return kTKPStatusInvalid;
+        if (!(subscription->configuration & 2)) continue;
+        /* ATT permits only one unconfirmed indication per bearer. */
+        for (NativeRequest *request = native_requests; request; request = request->next)
+            if (request->operation == NativeLocalNotify && request->instanceEpoch == native_local_handler_epoch &&
+                request->enabled && request->device && !strcmp(request->device, central))
+                return kTKPStatusNoMemory;
+    }
+    return kTKPStatusSuccess;
+}
+
 static TKPStatus native_gatt_notify(uint64_t token, const char *central, TKPGATTAttributeID identifier, const uint8_t *value, size_t length) {
-    if (!central || length > 512 || (length && !value)) return kTKPStatusInvalid;
+    if (length && !value) return kTKPStatusInvalid;
+    TKPStatus status = native_gatt_can_notify(&central, 1, identifier, length);
+    if (status != kTKPStatusSuccess) return status;
     NativeLocalAttribute *attribute = native_local_attribute(identifier, 0);
     NativeDevice *device = native_find(central);
-    if (!attribute || !device) return kTKPStatusStale;
-    NativeSubscription *subscription = native_subscriptions;
-    while (subscription && (subscription->handle != attribute->handle || strcmp(subscription->peer, central))) subscription = subscription->next;
-    if (!subscription) return kTKPStatusInvalid;
+    NativeSubscription *subscription = native_gatt_subscription(attribute->handle, central);
+    bool confirm = (subscription->configuration & 2) != 0;
     CFMutableDictionaryRef fields = native_link_fields(device);
     native_put_integer(fields, CFSTR("handle"), attribute->handle);
     native_put_bytes(fields, CFSTR("value"), value, length);
-    CFDictionarySetValue(fields, CFSTR("confirm"), subscription->configuration & 2 ? kCFBooleanTrue : kCFBooleanFalse);
-    uint64_t sent = native_send(CFSTR("notify"), fields, NativeLocalNotify, token, central, NULL, false);
+    CFDictionarySetValue(fields, CFSTR("confirm"), confirm ? kCFBooleanTrue : kCFBooleanFalse);
+    uint64_t sent = native_send(CFSTR("notify"), fields, NativeLocalNotify, token, central, NULL, confirm);
     if (sent) { native_requests->instance = identifier; native_requests->instanceEpoch = native_local_handler_epoch; }
     CFRelease(fields); return sent ? kTKPStatusSuccess : kTKPStatusUnavailable;
 }
@@ -362,5 +398,5 @@ static TKPStatus native_gatt_notify(uint64_t token, const char *central, TKPGATT
 static const TKPGATTServerInterface darwin_gatt_server = {
     .size = sizeof(TKPGATTServerInterface), .setHandler = native_gatt_server_set_handler,
     .publish = native_gatt_publish, .unpublish = native_gatt_unpublish,
-    .respond = native_gatt_respond, .notify = native_gatt_notify,
+    .respond = native_gatt_respond, .notify = native_gatt_notify, .canNotify = native_gatt_can_notify,
 };
