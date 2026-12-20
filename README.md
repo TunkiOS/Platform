@@ -56,6 +56,8 @@ each its own table and header, and null when it has none:
 | Name | Header | For |
 |---|---|---|
 | `org.tunki.display` | `TKPDisplay.h` | Frame timing (a display link) and showing a frame; what the compositor under QuartzCore needs |
+| `org.tunki.monitors` | `TKPMonitors.h` | Stable monitor identities, immutable topology snapshots, modes, and supported global configuration |
+| `org.tunki.scenes` | `TKPScenes.h` | Application scene lifecycle, interactive and presentation roles, and window membership |
 | `org.tunki.bluetooth` | `TKPBluetooth.h` | Scanning, connecting and GATT as a central, and advertising; what Core Bluetooth is built on |
 | `org.tunki.storage` | `TKPStorage.h` | Small persistent values by domain and key: pairing keys, settings |
 | `org.tunki.network` | `TKPNetwork.h` | A TCP listener and non-blocking streams on the event loop, and advertising a service on the local network |
@@ -506,6 +508,39 @@ Build the shared catalog smoke test with
 `swift run --traits MediaLibrary tkp-file-catalog-tests`. With the optional
 C libraries installed, use `--traits MediaJPEG,MediaPNG,MediaTags` to exercise
 metadata and thumbnail providers too.
+
+## Monitors, scenes and windows
+
+The three capabilities are independent. Query a monitor snapshot through
+`org.tunki.monitors` and destroy that snapshot with the same interface.
+Monitor and mode identifiers are scoped to the connection and provider session;
+re-query after `kTKPEventDisplaysChanged`. Snapshot revisions guard configuration
+requests, including validation, temporary application, explicit confirmation,
+rollback and persistent application. The provider advertises the operations
+it can authorize and reports the actual topology in each accepted reply.
+
+A scene is a logical lifecycle container for zero or more independent windows.
+`org.tunki.scenes` creates interactive and presentation scenes, assigns monitors
+and enumerates related windows. The default interactive scene owns windows
+created through the original core table. Presentation scenes can remain
+detached with their window identities intact. Version 1 of `org.tunki.windowing`
+adds scene-aware creation, window identity, placement and surface lifecycle.
+The new table members are optional and checked through the table size.
+
+Creation and placement requests return an acceptance status followed by a
+completion inside `pumpEvents`. A successful scene-aware creation returns a
+logical handle immediately. Readiness and native surface availability are
+separate. An acquired native surface lease identifies a specific generation.
+A renderer invalidation callback must stop use of that generation, release
+its lease and return without waiting for the event pump or the UI thread.
+Other notifications run inside the event pump. Stopping a scene or window
+handler abandons its notifications; the accepted operations may still finish.
+
+The POSIX provider exposes one synthetic monitor, virtual scenes and windows,
+estimated display links, and read-only topology. It reports native surface
+acquisition and global configuration as unsupported. Desktop SDL and Android
+native providers can implement these same optional contracts in their own
+provider changes.
 
 ## The C contract's rules
 
