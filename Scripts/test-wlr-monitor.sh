@@ -42,3 +42,4 @@ export XDG_RUNTIME_DIR="$work/runtime" WAYLAND_DISPLAY="$(basename "$socket")"
 export SDL_VIDEODRIVER=wayland SDL_AUDIODRIVER=dummy
 timeout 60 "$work/build/tkp_wlr_monitor_tests" "$work/build/libTunkiPlatformWayland.so"
 timeout 60 "$work/build/tkp_wlr_monitor_tests" "$work/build/libTunkiPlatformSDL.so"
+XDG_CURRENT_DESKTOP=Argon timeout 60 "$work/build/tkp_wlr_monitor_tests" "$work/build/libTunkiPlatformWayland.so"
