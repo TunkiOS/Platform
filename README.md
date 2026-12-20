@@ -445,12 +445,14 @@ and `SDL_PREFIX`. The script isolates the Android dependency graph and accepts
 | `AndroidBluetooth` | BLE central and peripheral operations, GATT publication and advertising |
 | `AndroidMedia` | Native AAudio PCM streams, MediaCodec, MediaExtractor, MediaMuxer |
 | `AndroidServices` | Sensors, location, NSD and TCP, document URIs, encrypted secrets, notifications, appearance, power, accessibility and MIDI |
+| `AndroidFiles` | Native SAF pickers, persistable URI grants and document operations |
+| `AndroidLibrary` | Native MediaStore catalog, Photo Picker, metadata, thumbnails and collections |
 | `Android` | All of the above |
 
 The Wi-Fi v2 table includes explicit join modes and allows binding a socket to
 an app-local network. System association requires user approval, and ordinary
 apps cannot toggle the Wi-Fi radio. BLE operations depend on the device and
-runtime grants. Document pickers return content URIs, opened through
+runtime grants. Android Native 2.1.2 supports the official Swift 6.4.4 SDK and NDK r30. Document pickers return content URIs, opened through
 `TKPFilesInterface`; the caller owns the returned descriptor. Desktop-wide menu
 bars and tray icons, privileged system controls, and protected media are not
 available through this provider.
