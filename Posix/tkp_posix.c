@@ -13,6 +13,8 @@
 #include "TKPPermissions.h"
 #include "TKPStorage.h"
 #include "TKPWindowing.h"
+#include "TKPMonitors.h"
+#include "TKPScenes.h"
 
 #include <dirent.h>
 #include <poll.h>
@@ -26,11 +28,30 @@
 #include <string.h>
 #include <time.h>
 
+#ifndef TKP_SDL
+struct __TKPScene {
+    TKPSceneID identifier;
+    TKPSceneRole role;
+    TKPSceneState state;
+    TKPMonitorID preferred, actual;
+    char *restoration;
+    bool closing;
+    bool retired;
+    struct __TKPScene *next;
+};
+#endif
+
 struct __TKPWindow {
 #ifdef TKP_SDL
     void *native;
     uint32_t mouse_buttons;
     struct { uint64_t device, finger; bool active; } fingers[15];
+#endif
+#ifndef TKP_SDL
+    TKPWindowID identifier;
+    TKPSceneRef scene;
+    TKPMonitorID preferred_monitor, actual_monitor;
+    bool ready;
 #endif
     char *title;
     TKPRect frame;
@@ -88,11 +109,25 @@ static bool stopping;
 typedef struct posted_call {
     void (*function)(void *);
     void *context;
+    void (*dispose)(void *);
     struct posted_call *next;
 } posted_call;
 static posted_call *calls_head, *calls_tail;
 static queued_event *queue_head, *queue_tail;
 static struct __TKPWindow *windows;
+#ifndef TKP_SDL
+static struct __TKPWindow *retired_windows;
+static struct __TKPScene *scenes, *default_scene;
+static uint64_t next_identity;
+static TKPMonitorID posix_monitor;
+static TKPMonitorModeID posix_mode;
+static uint64_t posix_topology_revision;
+static TKPStatus scene_system_initialize(void);
+static void scene_system_shutdown(void);
+static void scene_window_activated(TKPWindowRef window);
+static bool window_known(TKPWindowRef window);
+static bool window_retired(TKPWindowRef window);
+#endif
 static struct __TKPTimer *timers;
 static struct __TKPWatch *watches;
 static char *clipboard;
@@ -281,6 +316,10 @@ static TKPStatus posix_initialize(const TKPHost *given) {
             fcntl(signal_pipe[i], F_SETFD, FD_CLOEXEC);
         }
     }
+#ifndef TKP_SDL
+    TKPStatus scene_status = scene_system_initialize();
+    if (scene_status != kTKPStatusSuccess) return scene_status;
+#endif
     started = true;
     return kTKPStatusSuccess;
 }
@@ -289,11 +328,14 @@ static void posix_shutdown(void) {
     pthread_mutex_lock(&lock);
     while (queue_head) { queued_event *next = queue_head->next; free(queue_head->text); free(queue_head); queue_head = next; }
     queue_tail = NULL;
-    while (calls_head) { posted_call *next = calls_head->next; free(calls_head); calls_head = next; }
+    while (calls_head) { posted_call *next = calls_head->next; if (calls_head->dispose) calls_head->dispose(calls_head->context); free(calls_head); calls_head = next; }
     calls_tail = NULL;
     stopping = false;
     while (timers) { struct __TKPTimer *next = timers->next; free(timers); timers = next; }
     while (windows) { struct __TKPWindow *next = windows->next; free(windows->title); free(windows->surrounding); free(windows->drop_types); free(windows); windows = next; }
+#ifndef TKP_SDL
+    scene_system_shutdown();
+#endif
     while (watches) { struct __TKPWatch *next = watches->next; free(watches); watches = next; }
     for (int kind = 0; kind < 2; kind++) {
         while (clips[kind]) { clip_entry *next = clips[kind]->next; free(clips[kind]->type); free(clips[kind]->data); free(clips[kind]); clips[kind] = next; }
@@ -388,12 +430,21 @@ static size_t posix_pump_events(double timeout) {
     while (calls) {
         posted_call *next = calls->next;
         calls->function(calls->context);
+        if (calls->dispose) calls->dispose(calls->context);
         free(calls);
         delivered++;
         calls = next;
     }
     while (batch) {
         queued_event *next = batch->next;
+#ifndef TKP_SDL
+        if (window_retired(batch->event.window)) {
+            free(batch->text);
+            free(batch);
+            batch = next;
+            continue;
+        }
+#endif
         host.deliverEvent(host.context, &batch->event);
         free(batch->text);
         free(batch);
@@ -504,18 +555,23 @@ static void posix_stop(void) {
     pthread_mutex_unlock(&lock);
 }
 
-static TKPStatus posix_post_callback(void (*function)(void *), void *context) {
+static TKPStatus posix_queue_callback(void (*function)(void *), void *context, void (*dispose)(void *)) {
     if (!function) return kTKPStatusInvalid;
     posted_call *call = calloc(1, sizeof *call);
     if (!call) return kTKPStatusNoMemory;
     call->function = function;
     call->context = context;
+    call->dispose = dispose;
     pthread_mutex_lock(&lock);
     if (calls_tail) calls_tail->next = call; else calls_head = call;
     calls_tail = call;
     signal_loop();
     pthread_mutex_unlock(&lock);
     return kTKPStatusSuccess;
+}
+
+static TKPStatus posix_post_callback(void (*function)(void *), void *context) {
+    return posix_queue_callback(function, context, NULL);
 }
 
 static TKPStatus posix_random_bytes(void *bytes, size_t length) {
@@ -572,10 +628,18 @@ static char *copy_string(const char *text) {
 }
 
 static TKPStatus posix_window_create(const TKPWindowConfig *config, TKPWindowRef *out) {
-    if (!config || !out) return kTKPStatusInvalid;
+    if (!config || config->size < sizeof *config || !out) return kTKPStatusInvalid;
     struct __TKPWindow *window = calloc(1, sizeof *window);
     if (!window) return kTKPStatusNoMemory;
     window->title = copy_string(config->title ? config->title : "");
+    if (!window->title) { free(window); return kTKPStatusNoMemory; }
+#ifndef TKP_SDL
+    if (!default_scene) { free(window->title); free(window); return kTKPStatusUnavailable; }
+    window->identifier = ++next_identity;
+    window->scene = default_scene;
+    window->actual_monitor = posix_monitor;
+    window->ready = true;
+#endif
     window->frame = config->frame;
     pthread_mutex_lock(&lock);
     window->next = windows;
@@ -588,7 +652,23 @@ static TKPStatus posix_window_create(const TKPWindowConfig *config, TKPWindowRef
 static void posix_window_destroy(TKPWindowRef window) {
     pthread_mutex_lock(&lock);
     for (struct __TKPWindow **link = &windows; *link; link = &(*link)->next) {
-        if (*link == window) { *link = window->next; free(window->title); free(window->surrounding); free(window->drop_types); free(window); break; }
+        if (*link == window) {
+            *link = window->next;
+            for (struct __TKPWindow *child = windows; child; child = child->next)
+                if (child->parent == window) child->parent = NULL;
+            free(window->title); free(window->surrounding); free(window->drop_types);
+#ifndef TKP_SDL
+            /* Keep the address reserved until shutdown so queued callbacks and
+             * stale references cannot accidentally identify a newly allocated window. */
+            window->title = window->surrounding = window->drop_types = NULL;
+            window->ready = false;
+            window->next = retired_windows;
+            retired_windows = window;
+#else
+            free(window);
+#endif
+            break;
+        }
     }
     pthread_mutex_unlock(&lock);
 }
@@ -623,7 +703,7 @@ static void *posix_window_native_surface(TKPWindowRef window, TKPSurfaceKind *ki
 static size_t posix_display_count(void) { return 1; }
 
 static TKPStatus posix_display_info(size_t index, TKPDisplayInfo *info) {
-    if (index != 0 || !info) return kTKPStatusInvalid;
+    if (index != 0 || !info || info->size < sizeof *info) return kTKPStatusInvalid;
     info->frame = (TKPRect){ { 0, 0 }, { 1024, 768 } };
     info->scale = 1;
     info->refreshRate = 60;
@@ -671,6 +751,9 @@ struct __TKPDisplayLink {
     void *context;
     double duration;
     TKPTimerRef timer;
+#ifndef TKP_SDL
+    TKPMonitorID monitor;
+#endif
 };
 
 static void link_fire(void *context) {
@@ -686,15 +769,26 @@ static TKPStatus display_link_create(size_t display, void (*callback)(void *, do
     link->callback = callback;
     link->context = context;
     link->duration = 1.0 / 60.0;
+#ifndef TKP_SDL
+    link->monitor = posix_monitor;
+#endif
     *out = link;
     return kTKPStatusSuccess;
 }
 
 static void display_link_start(TKPDisplayLinkRef link) {
+    if (!link) return;
+#ifndef TKP_SDL
+    if (!started || link->monitor != posix_monitor) return;
+#endif
     if (!link->timer) posix_timer_create(link->duration, true, link_fire, link, &link->timer);
 }
 
 static void display_link_stop(TKPDisplayLinkRef link) {
+    if (!link) return;
+#ifndef TKP_SDL
+    if (!started || link->monitor != posix_monitor) { link->timer = NULL; return; }
+#endif
     if (link->timer) { posix_timer_cancel(link->timer); link->timer = NULL; }
 }
 
@@ -707,11 +801,29 @@ static double display_link_frame_duration(TKPDisplayLinkRef link) { return link-
 
 static TKPStatus display_present(TKPWindowRef window, const TKPPixelBuffer *buffer) {
     if (!window || !buffer || !buffer->pixels || buffer->width == 0 || buffer->height == 0) return kTKPStatusInvalid;
+#ifndef TKP_SDL
+    if (!window_known(window) || !window->ready) return kTKPStatusUnavailable;
+#endif
     if (buffer->stride < (size_t)buffer->width * 4) return kTKPStatusInvalid;
     return kTKPStatusSuccess;
 }
 
-static TKPStatus display_present_surface(TKPWindowRef window) { return window ? kTKPStatusSuccess : kTKPStatusInvalid; }
+static TKPStatus display_present_surface(TKPWindowRef window) {
+    if (!window) return kTKPStatusInvalid;
+#ifndef TKP_SDL
+    if (!window_known(window) || !window->ready) return kTKPStatusUnavailable;
+#endif
+    return kTKPStatusSuccess;
+}
+
+#ifndef TKP_SDL
+static bool display_link_is_valid(TKPDisplayLinkRef link) { return link && started && link->monitor == posix_monitor; }
+static TKPDisplayTimingQuality display_link_timing_quality(TKPDisplayLinkRef link) { (void)link; return kTKPDisplayTimingEstimated; }
+static TKPStatus display_link_create_for_monitor(TKPMonitorID monitor, void (*callback)(void *, double, double), void *context, TKPDisplayLinkRef *out) {
+    if (!monitor || monitor != posix_monitor || !started) return kTKPStatusStale;
+    return display_link_create(0, callback, context, out);
+}
+#endif
 
 static const TKPDisplayInterface display_interface = {
     .size = sizeof(TKPDisplayInterface),
@@ -723,6 +835,11 @@ static const TKPDisplayInterface display_interface = {
     .linkFrameDuration = display_link_frame_duration,
     .present = display_present,
     .presentSurface = display_present_surface,
+#ifndef TKP_SDL
+    .linkCreateForMonitor = display_link_create_for_monitor,
+    .linkTimingQuality = display_link_timing_quality,
+    .linkIsValid = display_link_is_valid,
+#endif
 };
 
 
@@ -854,6 +971,9 @@ static TKPStatus windowing_set_state(TKPWindowRef window, TKPWindowState state, 
 static TKPWindowState windowing_get_state(TKPWindowRef window) { return window->state; }
 static void windowing_set_size_limits(TKPWindowRef window, TKPSize minimum, TKPSize maximum) { window->minimum = minimum; window->maximum = maximum; }
 static void windowing_activate(TKPWindowRef window) {
+#ifndef TKP_SDL
+    if (!window_known(window) || !window->ready || window->scene->role == kTKPSceneRolePresentation) return;
+#endif
     TKPWindowRef previous = NULL;
     for (struct __TKPWindow *w = windows; w; w = w->next) {
         if (w->active && w != window) previous = w;
@@ -867,6 +987,9 @@ static void windowing_activate(TKPWindowRef window) {
     TKPEvent gained = { .size = sizeof gained, .type = kTKPEventWindowFocus, .window = window };
     gained.u.focus.focused = true;
     posix_post_event(&gained);
+#ifndef TKP_SDL
+    scene_window_activated(window);
+#endif
 }
 static bool windowing_is_active(TKPWindowRef window) { return window->active; }
 static void windowing_set_application_id(const char *identifier) { (void)identifier; }
@@ -876,6 +999,11 @@ static TKPStatus windowing_set_icon(TKPWindowRef window, const void *bgra, uint3
 static TKPStatus windowing_set_parent(TKPWindowRef window, TKPWindowRef parent, TKPWindowRole role, TKPRect anchor) {
     (void)anchor;
     if (!window || window == parent || (role != kTKPWindowRoleNormal && !parent)) return kTKPStatusInvalid;
+#ifndef TKP_SDL
+    if (!window_known(window) || (parent && (!window_known(parent) || parent->scene != window->scene))) return kTKPStatusInvalid;
+    for (TKPWindowRef ancestor = parent; ancestor; ancestor = ancestor->parent)
+        if (ancestor == window) return kTKPStatusInvalid;
+#endif
     window->parent = parent;
     window->role = role;
     return kTKPStatusSuccess;
@@ -940,6 +1068,10 @@ static void windowing_set_drop_types(TKPWindowRef window, const char *const *typ
 static TKPStatus windowing_drag_copy_data(const char *type, void **data, size_t *length) { (void)type; (void)data; (void)length; return kTKPStatusUnavailable; }
 static void windowing_accept_drag(TKPWindowRef window, TKPDragOperations operation) { (void)window; (void)operation; }
 
+#ifndef TKP_SDL
+#include "tkp_scenes.inc"
+#endif
+
 static const TKPWindowingInterface windowing_interface = {
     .size = sizeof(TKPWindowingInterface),
     .version = kTKPWindowingVersion,
@@ -961,6 +1093,16 @@ static const TKPWindowingInterface windowing_interface = {
     .setDropTypes = windowing_set_drop_types,
     .dragCopyData = windowing_drag_copy_data,
     .acceptDrag = windowing_accept_drag,
+#ifndef TKP_SDL
+    .startSceneWindows = scene_windows_start,
+    .stopSceneWindows = scene_windows_stop,
+    .createInScene = scene_window_create,
+    .info = scene_window_info,
+    .assignMonitor = scene_window_assign_monitor,
+    .preferMode = scene_window_prefer_mode,
+    .acquireSurface = scene_window_acquire_surface,
+    .releaseSurface = scene_window_release_surface,
+#endif
 };
 
 /* Permissions: nothing here asks anyone, so every capability the platform has is allowed. */
@@ -1006,6 +1148,10 @@ static const TKPInterface posix_interface;
 
 /* Display, storage, permissions, windowing and logging are built in; MIDI is present when ALSA is. There is no radio or Wi-Fi backend, so those extensions are absent. */
 static const void *posix_extension(const char *name, uint32_t version) {
+#ifndef TKP_SDL
+    if (name && version && strcmp(name, kTKPMonitorsExtension) == 0) return &monitors_interface;
+    if (name && version && strcmp(name, kTKPScenesExtension) == 0) return &scenes_interface;
+#endif
     if (name && strcmp(name, kTKPDisplayExtension) == 0 && version <= kTKPDisplayVersion && version > 0) return &display_interface;
     if (name && strcmp(name, kTKPStorageExtension) == 0 && version <= kTKPStorageVersion && version > 0) return &storage_interface;
     if (name && strcmp(name, kTKPPermissionsExtension) == 0 && version <= kTKPPermissionsVersion && version > 0) return &permissions_interface;
