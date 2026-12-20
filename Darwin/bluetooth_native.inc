@@ -5,16 +5,21 @@
 
 typedef enum {
     NativeIgnore, NativeConnect, NativeMTU, NativeServices, NativeCharacteristics,
-    NativeRead, NativeWrite, NativeDescriptors, NativeSubscribe, NativeDisconnect, NativePublish
+    NativeRead, NativeWrite, NativeDescriptors, NativeSubscribe, NativeDisconnect, NativePublish,
+    NativeInstanceServices, NativeInstanceIncluded, NativeInstanceCharacteristics, NativeInstanceDescriptors,
+    NativeInstanceRead, NativeInstanceWrite, NativeInstanceSubscribeDiscovery, NativeInstanceSubscribe,
+    NativeLocalPublish, NativeLocalUnpublish, NativeLocalNotify
 } NativeOperation;
 
 typedef struct NativeRequest {
     struct NativeRequest *next;
     uint64_t id, token;
+    TKPGATTAttributeID instance;
+    uint64_t instanceEpoch;
     NativeOperation operation;
     char *device, *attribute;
     bool enabled;
-    CFArrayRef publication;
+    CFTypeRef publication;
     double deadline;
 } NativeRequest;
 
@@ -22,7 +27,8 @@ typedef struct NativeDevice {
     struct NativeDevice *next;
     char *identifier;
     CFStringRef connection;
-    CFMutableDictionaryRef services, characteristics;
+    CFMutableDictionaryRef services, characteristics, instances;
+    uint64_t instanceEpoch;
     size_t mtu;
     bool central;
 } NativeDevice;
@@ -54,6 +60,10 @@ static bool bluetooth_native;
 static uint64_t native_next_id;
 static NativeRequest *native_requests;
 static NativeDevice *native_devices;
+static uint64_t native_instance_epoch;
+static TKPGATTClientHandler native_gatt_handler;
+static TKPGATTServerHandler native_gatt_server_handler;
+static void native_local_clear(void);
 
 static CFMutableDictionaryRef native_dictionary(void) {
     return CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
@@ -148,7 +158,7 @@ static NativeDevice *native_find_connection(CFTypeRef connection) {
 }
 static void native_device_free(NativeDevice *device) {
     free(device->identifier);
-    CFRelease(device->connection); CFRelease(device->services); CFRelease(device->characteristics);
+    CFRelease(device->connection); CFRelease(device->services); CFRelease(device->characteristics); CFRelease(device->instances);
     free(device);
 }
 static NativeDevice *native_add(CFTypeRef link) {
@@ -163,13 +173,16 @@ static NativeDevice *native_add(CFTypeRef link) {
         device->next = native_devices;
         native_devices = device;
         device->services = native_dictionary(); device->characteristics = native_dictionary();
+        device->instances = native_dictionary();
     } else {
         free(identifier);
         if (CFEqual(device->connection, connection)) return device;
         CFRelease(device->connection);
         CFDictionaryRemoveAllValues(device->services); CFDictionaryRemoveAllValues(device->characteristics);
+        CFDictionaryRemoveAllValues(device->instances);
     }
     device->connection = CFRetain(connection);
+    device->instanceEpoch = ++native_instance_epoch;
     device->mtu = 23;
     device->central = native_get(link, CFSTR("central")) == kCFBooleanTrue;
     return device;
@@ -205,6 +218,7 @@ static void native_clear_publications(void) {
 static void native_clear(void) {
     bluetooth_native = false;
     native_clear_publications();
+    native_local_clear();
     native_publish_pending = 0;
     while (native_requests) { NativeRequest *next = native_requests->next; native_request_free(native_requests); native_requests = next; }
     while (native_devices) { NativeDevice *next = native_devices->next; native_device_free(native_devices); native_devices = next; }
@@ -325,6 +339,8 @@ static void native_drop_device(NativeDevice *device, TKPStatus status) {
         bluetooth_handler.disconnected(bluetooth_handler.context, device->identifier, status);
     if (!device->central && native_server_handler.centralDisconnected)
         native_server_handler.centralDisconnected(native_server_handler.context, device->identifier);
+    if (!device->central && native_gatt_server_handler.centralDisconnected)
+        native_gatt_server_handler.centralDisconnected(native_gatt_server_handler.context, device->identifier);
     native_device_free(device);
 }
 static void native_unpublish_handle(uint16_t handle) {
@@ -374,7 +390,12 @@ static void native_published(NativeRequest *request, CFTypeRef payload, bool fai
             native_server_handler.servicesPublished(native_server_handler.context, native_publish_token, native_publish_failed || native_publish_cancelled ? kTKPStatusUnavailable : kTKPStatusSuccess);
     }
 }
+#include "bluetooth_gatt_client.inc"
+static void native_respond(CFTypeRef transaction, uint8_t status, const uint8_t *value, size_t length);
+#include "bluetooth_gatt_server.inc"
+
 static void native_reply(NativeRequest *request, CFTypeRef payload, bool failed) {
+    if (native_instance_reply(request, payload, failed) || native_local_reply(request, payload, failed)) return;
     TKPStatus status = failed ? kTKPStatusUnavailable : kTKPStatusSuccess;
     NativeDevice *device = native_find(request->device);
     switch (request->operation) {
@@ -437,6 +458,7 @@ static void native_respond(CFTypeRef transaction, uint8_t status, const uint8_t 
     CFRelease(fields);
 }
 static void native_server_event(CFTypeRef payload) {
+    if (native_local_event(payload)) return;
     CFTypeRef fields = native_get(payload, CFSTR("serverRead"));
     if (fields) {
         CFTypeRef transaction = native_get(fields, CFSTR("transaction"));
@@ -515,6 +537,11 @@ static void native_event(CFTypeRef payload) {
         NativeDevice *device = native_find_connection(native_get(fields, CFSTR("connection")));
         if (!device) return;
         int64_t handle = native_integer(native_get(fields, CFSTR("handle")), -1);
+        uint64_t generation = bluetooth_generation;
+        native_instance_notification(device, handle, native_get(fields, CFSTR("data")));
+        if (generation != bluetooth_generation) return;
+        device = native_find_connection(native_get(fields, CFSTR("connection")));
+        if (!device) return;
         CFIndex count = CFDictionaryGetCount(device->characteristics);
         const void **values = count ? calloc((size_t)count, sizeof *values) : NULL;
         if (!values) return;
@@ -561,6 +588,7 @@ static void native_lost(void) {
 static void native_expire(void) {
     uint64_t generation = bluetooth_generation;
     double now = backend->monotonicTime();
+    native_local_expire(now);
     for (;;) {
         NativeRequest *expired = NULL;
         for (NativeRequest *request = native_requests; request; request = request->next)
