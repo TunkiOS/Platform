@@ -8,6 +8,7 @@ import PackageDescription
 //   TunkiPlatformSDL    the shared SDL3 platform library (enable the SDL trait)
 //   TunkiPlatformLinux  the Linux platform library (enable the Linux trait)
 //   TunkiPlatformAndroid the Android platform library (enable the Android trait)
+//   TunkiPlatformChromeOS the ChromeOS platform library (enable the ChromeOS trait)
 //   TunkiPlatformDarwin the Darwin platform library (enable the Darwin trait)
 //   TunkiPlatformPOSIX  the POSIX platform library, built as a dynamic library
 //                       (libTunkiPlatformPOSIX.so, .dylib) for a loader to open
@@ -28,13 +29,15 @@ let package = Package(
         .library(name: "TunkiPlatformSDL", type: .dynamic, targets: ["TunkiPlatformSDL"]),
         .library(name: "TunkiPlatformLinux", type: .dynamic, targets: ["TunkiPlatformLinux"]),
         .library(name: "TunkiPlatformAndroid", type: .dynamic, targets: ["TunkiPlatformAndroid"]),
+        .library(name: "TunkiPlatformChromeOS", type: .dynamic, targets: ["TunkiPlatformChromeOS"]),
         .library(name: "TunkiPlatformDarwin", type: .dynamic, targets: ["TunkiPlatformDarwin"]),
     ],
     traits: [
         .trait(name: "Linux", description: "Linux desktop backend", enabledTraits: ["LinuxCore", "SDL", "DBus"]),
+        .trait(name: "ChromeOS", description: "Native ChromeOS/openFyde backend", enabledTraits: ["LinuxCore", "SDL", "DBus"]),
         .trait(name: "LinuxCore", description: "Linux headless core and POSIX services"),
         .trait(name: "SDL", description: "Shared native windows, display, audio and input via SDL3"),
-        .trait(name: "DBus", description: "Linux desktop services via Swift DBus", enabledTraits: ["LinuxCore"]),
+        .trait(name: "DBus", description: "Linux-derived platform services via Swift DBus", enabledTraits: ["LinuxCore"]),
         .trait(name: "Android", description: "Android application PAL", enabledTraits: ["AndroidCore", "AndroidWiFi", "AndroidBluetooth", "AndroidMedia", "AndroidServices"]),
         .trait(name: "AndroidCore", description: "Android Activity and SDL3 integration", enabledTraits: ["SDL"]),
         .trait(name: "AndroidWiFi", description: "Android Wi-Fi via SwiftJava", enabledTraits: ["AndroidCore"]),
@@ -57,7 +60,7 @@ let package = Package(
         .target(
             name: "CTKP",
             path: ".",
-            exclude: ["Android", "Backend", "Darwin", "Linux", "Posix", "Swift", "Tests", "Scripts", "cmake", "CMakeLists.txt", "Dockerfile", ".dockerignore", "README.md", "LICENSE", ".github"],
+            exclude: ["Android", "Backend", "Darwin", "Linux", "ChromeOS", "Posix", "Swift", "Tests", "Scripts", "cmake", "CMakeLists.txt", "Dockerfile", ".dockerignore", "README.md", "LICENSE", ".github"],
             sources: ["Loader"],
             publicHeadersPath: "include"
         ),
@@ -98,8 +101,13 @@ let package = Package(
             path: "Linux/Core"
         ),
         .target(
+            name: "TKPLinuxDBus",
+            dependencies: ["CTKP", .product(name: "DBus", package: "DBus", condition: .when(traits: ["DBus"]))],
+            path: "Linux/DBus"
+        ),
+        .target(
             name: "TunkiPlatformLinux",
-            dependencies: ["CTKP", "TKPLinuxCore", .product(name: "DBus", package: "DBus", condition: .when(traits: ["DBus"]))],
+            dependencies: ["CTKP", "TKPLinuxCore", "TKPLinuxDBus", .product(name: "DBus", package: "DBus", condition: .when(traits: ["DBus"]))],
             path: "Linux/Swift"
         ),
         .target(
@@ -122,6 +130,11 @@ let package = Package(
             name: "TunkiPlatformAndroid",
             dependencies: ["CTKP", "TKPAndroidCore"],
             path: "Android/Swift"
+        ),
+        .target(
+            name: "TunkiPlatformChromeOS",
+            dependencies: ["CTKP", "TKPLinuxCore", "TKPLinuxDBus", .product(name: "DBus", package: "DBus", condition: .when(traits: ["DBus"]))],
+            path: "ChromeOS/Swift"
         ),
         .target(
             name: "TunkiPlatformDarwin",
@@ -188,7 +201,7 @@ if androidBuild {
 // into that product; the separately named development products stay intact
 // in ordinary SwiftPM builds.
 if let selected = Context.environment["TKP_CMAKE_PROVIDER"] {
-    let providers = ["Linux": "TunkiPlatformLinux", "Android": "TunkiPlatformAndroid", "Darwin": "TunkiPlatformDarwin", "POSIX": "TunkiPlatformPOSIX"]
+    let providers = ["ChromeOS": "TunkiPlatformChromeOS", "Linux": "TunkiPlatformLinux", "Android": "TunkiPlatformAndroid", "Darwin": "TunkiPlatformDarwin", "POSIX": "TunkiPlatformPOSIX"]
     if let target = providers[selected], package.targets.contains(where: { $0.name == target }) {
         package.products.removeAll { $0.name == "TunkiPlatform" }
         package.products.append(.library(name: "TunkiPlatform", type: .dynamic, targets: [target]))
