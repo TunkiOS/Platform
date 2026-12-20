@@ -47,7 +47,7 @@ public enum SharedFileCatalog {
     }
 
     public static func shutdown() {
-        fileSession?.work.stop()
+        fileSession?.stop()
         fileSession = nil
         #if MediaLibrary
         mediaSession?.stop()
@@ -110,6 +110,11 @@ final class FileSession {
         let context = try SharedFileCatalog.storage(application: application, directory: directory)
         work = WorkSession(core: core, worker: context.worker)
         grants = context.grants
+    }
+
+    func stop() {
+        work.stop()
+        work.worker.sync {}
     }
 
     func perform(_ request: UInt64, operation: FileOperation, callback: @escaping TKPFileCompletion, context: UnsafeMutableRawPointer?) -> TKPStatus {
@@ -219,7 +224,7 @@ private let filesTable: UnsafePointer<TKPFilesInterface> = {
         do { SharedFileCatalog.fileSession = try FileSession(core: core, application: application, directory: directory); return .success }
         catch { return status(for: result(for: error)) }
     }
-    value.stop = { SharedFileCatalog.fileSession?.work.stop(); SharedFileCatalog.fileSession = nil; SharedFileCatalog.releaseContext() }
+    value.stop = { SharedFileCatalog.fileSession?.stop(); SharedFileCatalog.fileSession = nil; SharedFileCatalog.releaseContext() }
     value.capabilities = {
         var capabilities: TKPFileCapabilities = [.open, .list, .create, .rename, .copy, .move, .delete, .persist, .materialize]
         if SharedFileCatalog.picker != nil { capabilities.insert(.pick) }
