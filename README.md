@@ -353,7 +353,7 @@ services and development headers available on the target.
 | `DarwinCore` | POSIX event loop, timers, descriptor watches, storage and headless windows |
 | `DarwinSDL` | DarwinCore and the shared SDL3 provider |
 | `DarwinWiFi` | Interface discovery, power, hardware address, scanning, joining open/WPA2-Personal networks and link monitoring through IO80211Family |
-| `DarwinBluetooth` | Controller state and unfiltered BLE discovery through `org.puredarwin.bluetoothd` XPC |
+| `DarwinBluetooth` | Controller state, BLE central and peripheral GATT, scanning and advertising through `org.puredarwin.bluetoothd` XPC |
 | `DarwinDesktop` | Global CFPreferences appearance, IOKit power assertions and battery state |
 | `DarwinSecrets` | Generic passwords in Keychain via Security |
 | `Darwin` | All of the above |
@@ -382,14 +382,17 @@ loop. The ABI is specific to PureDarwin, so a stock macOS driver need not
 answer these requests. Authentication of the current network is obtained
 from the scanned entry for its BSSID when available.
 
-The [PureDarwin Bluetooth XPC service](https://github.com/PureDarwin/PureDarwin/blob/5a6063e44899297b280ae8909bf5971343e716db/src/Userspace/pdbluetoothd/pdbt_xpc.h)
-currently only exposes status, scans and administrative HID pairing. It
-requires root and supplies neither raw advertisements nor generic GATT
-connections. The provider reports that authorization and supports discovery;
-GATT requests and advertising are unsupported until the daemon exposes an
-application-facing GATT transport. PureDarwin already hosts NimBLE in the
-daemon, which owns the radio. The existing PureSwift Bluetooth libraries
-can handle UUIDs and ATT/GATT data when that transport is available.
+The Darwin provider opens a persistent session with the versioned `bluetoothd`
+XPC service. It passes raw advertising data and service filters to clients,
+maintains per-connection service and characteristic handles, discovers CCCDs,
+and routes GATT reads, writes, notifications and disconnects to the event loop.
+The peripheral interface publishes dynamic services with read/write callbacks,
+subscriptions and advertising. Version 2 publication has an asynchronous
+completion callback. The UUID-based PAL ABI exposes the first matching instance
+when a remote GATT database has repeated UUIDs; the daemon's native interface
+can also address specific attribute handles. Older system images continue to
+support privileged status and unfiltered discovery through the line-based
+command interface.
 
 Desktop notifications, the remaining desktop services, location, accessibility
 and MIDI on Darwin still require providers. Services missing from the SDK or
@@ -397,8 +400,7 @@ system daemon can be left disabled. On macOS, `Scripts/test-darwin.sh` checks
 trait gating, the loader, timers, dummy SDL surfaces and service validation.
 An emulated IO80211Family interface exercises Wi-Fi wire records, WPA2 key
 derivation, scan and association completions, timeouts, and link changes.
-A mock Bluetooth service verifies the XPC status and discovery protocol,
-deduplication, and stopping a scan from its callback. Real radio operations need a PureDarwin machine with supported hardware.
+A mock Bluetooth service verifies the legacy discovery protocol and versioned XPC interactions for both GATT roles, MTU, notifications and dynamic service publication. Real radio operations need a PureDarwin machine with supported hardware.
 
 ### PureDarwin file access and media library
 
