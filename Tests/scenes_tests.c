@@ -160,6 +160,7 @@ int main(void) {
     pal->pumpEvents(0);
     REQUIRE(scene_completed == 2 && scene_status == kTKPStatusSuccess && completed_scene == presentation);
     REQUIRE(scenes->info(presentation, &info) == kTKPStatusSuccess && info.actualMonitor == monitor);
+    REQUIRE((info.capabilities & kTKPSceneCapabilityInteractive) == 0);
     TKPSceneID presentation_id = info.identifier;
     REQUIRE(presentation_id != interactive_id);
 
