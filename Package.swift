@@ -33,7 +33,7 @@ let package = Package(
         .library(name: "TunkiPlatformDarwin", type: .dynamic, targets: ["TunkiPlatformDarwin"]),
     ],
     traits: [
-        .trait(name: "Linux", description: "Linux desktop backend", enabledTraits: ["LinuxCore", "SDL", "DBus"]),
+        .trait(name: "Linux", description: "Linux desktop backend", enabledTraits: ["LinuxCore", "SDL", "DBus", "MediaLibrary"]),
         .trait(name: "ChromeOS", description: "Native ChromeOS/openFyde backend", enabledTraits: ["LinuxCore", "SDL", "DBus", "MediaLibrary"]),
         .trait(name: "FileAccess", description: "Shared authorized filesystem access"),
         .trait(name: "MediaLibrary", description: "Shared persistent media catalog", enabledTraits: ["FileAccess"]),
@@ -148,7 +148,7 @@ let package = Package(
         ),
         .target(
             name: "TunkiPlatformLinux",
-            dependencies: ["CTKP", "TKPLinuxCore", "TKPLinuxDBus", .product(name: "DBus", package: "DBus", condition: .when(traits: ["DBus"]))],
+            dependencies: ["CTKP", "TKPLinuxCore", "TKPLinuxDBus", .product(name: "DBus", package: "DBus", condition: .when(traits: ["DBus"])), .target(name: "TKPFileCatalog", condition: .when(traits: ["FileAccess"]))],
             path: "Linux/Swift"
         ),
         .target(
