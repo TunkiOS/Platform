@@ -89,18 +89,47 @@ those two extensions.
 - **SwiftPM:** `Package.swift` has `CTKP` (the headers and the host
   loader), `TunkiPlatform` (the Swift layer) and `TunkiPlatformPOSIX` (the
   platform library, as a dynamic product), plus the opt-in `TunkiPlatformSDL`, `TunkiPlatformLinux` and
-  `TunkiPlatformDarwin` dynamic products. Use Swift 6.4 for the package with traits and the DBus dependency. `swift run tkp-swift-tests
+  `TunkiPlatformDarwin` and `TunkiPlatformAndroid` dynamic products. Use Swift 6.4 for the package with traits and the DBus dependency. `swift run tkp-swift-tests
   .build/debug/libTunkiPlatformPOSIX.dylib` runs the Swift tests against it.
-- **CMake:** `CMakeLists.txt` builds `libTunkiPlatform.so` (or
-  `.dylib`) as `TunkiPlatform::POSIX`, the loader as `TunkiPlatform::Loader`
-  and the headers as `TunkiPlatform::Headers`; it installs them with a
-  package config, so `find_package(TunkiPlatform)` works. Android and Linux
-  targets use their usual toolchain files. CTest runs the C tests. `-DTKP_BUILD_SWIFT=ON` also builds the Swift layer (Ninja
+- **CMake:** selects the provider for the target OS (Darwin, Linux or Android),
+  producing `libTunkiPlatform.so` or `libTunkiPlatform.dylib`. Provider Swift
+  and C targets are linked into that single shared product. Install the library
+  and CMake package configuration with `cmake --install`. System libraries,
+  SDL3 and the Swift runtime remain platform dependencies. CTest runs the C tests.
+  `-DTKP_PLATFORM=POSIX` selects the portable C provider explicitly.
+  `-DTKP_BUILD_SWIFT=ON` additionally builds the Swift client layer (Ninja
   generator), using an installed `Bluetooth` package that
   `find_package(Bluetooth)` finds (`cmake/FindBluetooth.cmake`), or `-DTKP_FETCH_BLUETOOTH=ON` to fetch it.
 - **Scripts:** `Scripts/build-platform.sh` is the shortest way to one library
   for one target, and `Scripts/test-platform.sh` runs every test and the ABI
   check.
+
+```sh
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+cmake --install build --prefix /path/to/install
+```
+
+In a consuming CMake project, set `CMAKE_PREFIX_PATH` to that installation
+and link the provider using the same target on all supported systems.
+
+```cmake
+find_package(TunkiPlatform CONFIG REQUIRED)
+target_link_libraries(my_app PRIVATE TunkiPlatform::Platform)
+```
+
+`TunkiPlatform::Headers` provides the ABI headers, and `TunkiPlatform::Loader`
+provides the optional dynamic loader. For Android cross-compilation, configure
+with the NDK toolchain, API level 31 or newer, `ANDROID_ABI=arm64-v8a` or
+`x86_64`, `TKP_SDL_PREFIX` pointing to the target SDL3 installation, and a
+matching installed Swift SDK (`TKP_SWIFT_SDK`). Cross-compiled Linux builds
+can specify `TKP_SWIFT_SDK` and `TKP_SWIFT_TRIPLE`.
+When the cross toolchain limits package searches to its sysroot, set
+`TunkiPlatform_DIR` to the installed `lib/cmake/TunkiPlatform` directory in
+the consumer configuration.
+`TKP_PROVIDER_TRAITS` selects the comma-separated SwiftPM backend traits for
+Linux and Android when a smaller provider is needed. The default selects all
+traits for that platform.
 
 ## Linux backend
 
@@ -202,7 +231,7 @@ cmake -S . -B build -DTKP_BUILD_DARWIN=ON -DTKP_BUILD_SDL=ON
 cmake --build build --target TKPDarwin
 ```
 
-Omit `TKP_BUILD_SDL` for a headless provider. The CMake options
+Set `TKP_DARWIN_SDL=OFF` and omit `TKP_BUILD_SDL` for a headless provider. The CMake options
 `TKP_DARWIN_WIFI`, `TKP_DARWIN_BLUETOOTH`, `TKP_DARWIN_DESKTOP` and
 `TKP_DARWIN_SECRETS` select the native services; all four default to ON when
 building Darwin. `TunkiPlatform::Darwin` is the corresponding CMake target.
@@ -232,6 +261,62 @@ An emulated IO80211Family interface exercises Wi-Fi wire records, WPA2 key
 derivation, scan and association completions, timeouts, and link changes.
 A mock Bluetooth service verifies the XPC status and discovery protocol,
 deduplication, and stopping a scan from its callback. Real radio operations need a PureDarwin machine with supported hardware.
+
+## Android backend
+
+The Android PAL targets ordinary Activity-based apps on Android 12 (API 31)
+and newer, for ARM64 and x86-64. It shares the SDL provider for geometry,
+windowing, input and lifecycle, returning an `ANativeWindow *` as
+`kTKPSurfaceAndroid`. SwiftJava calls the Android framework and the Java host
+owns framework callbacks. Android Native provides the shared application
+context and hardware sensor discovery. AAudio handles PCM streams, and the
+NDK MediaCodec, MediaExtractor and MediaMuxer APIs provide compressed media.
+
+```sh
+cmake -S . -B build-android -G Ninja \
+  -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+  -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=31 \
+  -DTKP_SDL_PREFIX="$SDL_PREFIX" \
+  -DTKP_SWIFT_SDK=swift-6.4.4-RELEASE_android
+cmake --build build-android
+```
+
+The output is `build-android/libTunkiPlatform.so`. Package the Android host
+Java sources and manifest from `Android/Host`, the matching SDL Java sources,
+SDL3, the Swift Android runtime libraries and the NDK shared C++ runtime in
+the application. `PALActivity` can be subclassed to supply the application's
+SDL entry point. Initialize and pump the PAL from that native SDL thread.
+
+For SwiftPM development, `Scripts/build-android.sh` uses the installed Android
+Swift SDK and produces `libTunkiPlatformAndroid.so`. Set `ANDROID_NDK_HOME`
+and `SDL_PREFIX`. The script isolates the Android dependency graph and accepts
+`TKP_ANDROID_TRAITS`, a comma-separated list of the following traits.
+
+| Trait | Provider |
+|---|---|
+| `AndroidCore` | Activity lifecycle, SDL, loop, storage, logging, permissions |
+| `AndroidWiFi` | Wi-Fi status, scans, system-approved and app-local joins |
+| `AndroidBluetooth` | BLE central and peripheral operations, GATT publication and advertising |
+| `AndroidMedia` | Native AAudio PCM streams, MediaCodec, MediaExtractor, MediaMuxer |
+| `AndroidServices` | Sensors, location, NSD and TCP, document URIs, encrypted secrets, notifications, appearance, power, accessibility and MIDI |
+| `Android` | All of the above |
+
+The Wi-Fi v2 table includes explicit join modes and allows binding a socket to
+an app-local network. System association requires user approval, and ordinary
+apps cannot toggle the Wi-Fi radio. BLE operations depend on the device and
+runtime grants. Document pickers return content URIs, opened through
+`TKPFilesInterface`; the caller owns the returned descriptor. Desktop-wide menu
+bars and tray icons, privileged system controls, and protected media are not
+available through this provider.
+NSD TXT records on Android versions before API 37 support UTF-8 text values;
+arbitrary binary values return unsupported.
+
+`Scripts/test-android.sh` builds a standalone smoke APK from the canonical
+CMake PAL. Set `ANDROID_HOME`, `JAVA_HOME`, `SDL_JAVA_SOURCES`,
+`SWIFT_ANDROID_RUNTIME`, and `TKP_ANDROID_LIBRARY` in addition to the SDK and
+SDL paths above. With `--device`, it installs and launches the test app on the
+selected adb device. The `TKPSmoke` logcat tag reports the outcome including
+window creation, storage, PCM output and an AAC codec/muxer/extractor roundtrip.
 
 ## The C contract's rules
 
