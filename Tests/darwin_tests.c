@@ -3,6 +3,7 @@
 #include "TKPLoader.h"
 #include "TKPBluetooth.h"
 #include "TKPDesktop.h"
+#include "TKPMediaLibrary.h"
 #include "TKPDisplay.h"
 #include "TKPPermissions.h"
 #include "TKPSecrets.h"
@@ -116,7 +117,31 @@ int main(int argc, char **argv) {
     uint64_t token = 42;
     CHECK(desktop->inhibit(0, "test", &token) == kTKPStatusInvalid && token == 42);
 #else
+#ifdef EXPECT_FILES
+    CHECK(desktop && desktop->start);
+#else
     CHECK(!desktop);
+#endif
+#endif
+
+    const TKPFilesInterface *files = table->extension(kTKPFilesExtension, kTKPFilesVersion);
+    const TKPMediaLibraryInterface *media = table->extension(kTKPMediaLibraryExtension, kTKPMediaLibraryVersion);
+#ifdef EXPECT_FILES
+    CHECK(files && files->version == 1 && files->start && files->perform && files->openReference);
+    char path[] = "/tmp/tkp-darwin-file-XXXXXX";
+    int fd = mkstemp(path);
+    CHECK(fd >= 0 && write(fd, "x", 1) == 1);
+    close(fd);
+    TKPFileDescriptor opened = { .size = sizeof opened };
+    CHECK(files->open(path, kTKPFileRead, &opened) == kTKPStatusSuccess && opened.length == 1);
+    close(opened.descriptor); unlink(path);
+#else
+    CHECK(!files);
+#endif
+#ifdef EXPECT_MEDIA
+    CHECK(media && media->version == 1 && media->start && media->perform && media->open);
+#else
+    CHECK(!media);
 #endif
 
     const TKPSecretsInterface *secrets = table->extension(kTKPSecretsExtension, 1);

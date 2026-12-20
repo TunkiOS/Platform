@@ -51,7 +51,7 @@ let package = Package(
         .trait(name: "AndroidBluetooth", description: "Android Bluetooth via SwiftJava", enabledTraits: ["AndroidCore"]),
         .trait(name: "AndroidMedia", description: "Android NDK audio and media", enabledTraits: ["AndroidCore"]),
         .trait(name: "AndroidServices", description: "Android system services", enabledTraits: ["AndroidCore"]),
-        .trait(name: "Darwin", description: "Darwin desktop backend", enabledTraits: ["DarwinSDL", "DarwinWiFi", "DarwinBluetooth", "DarwinDesktop", "DarwinSecrets"]),
+        .trait(name: "Darwin", description: "Darwin desktop backend", enabledTraits: ["DarwinSDL", "DarwinWiFi", "DarwinBluetooth", "DarwinDesktop", "DarwinSecrets", "MediaLibrary"]),
         .trait(name: "DarwinCore", description: "Darwin POSIX loop and storage"),
         .trait(name: "DarwinSDL", description: "Darwin windowing, audio and input via SDL3", enabledTraits: ["DarwinCore", "SDL"]),
         .trait(name: "DarwinWiFi", description: "PureDarwin IO80211Family Wi-Fi", enabledTraits: ["DarwinCore"]),
@@ -179,7 +179,7 @@ let package = Package(
         ),
         .target(
             name: "TunkiPlatformDarwin",
-            dependencies: ["CTKP", "TKPBackendCore"],
+            dependencies: ["CTKP", "TKPBackendCore", .target(name: "TKPFileCatalog", condition: .when(platforms: [.macOS], traits: ["FileAccess"]))],
             path: "Darwin",
             cSettings: [
                 .headerSearchPath("../include"),
@@ -188,6 +188,8 @@ let package = Package(
                 .define("TKP_DARWIN_BLUETOOTH", .when(platforms: [.macOS], traits: ["DarwinBluetooth"])),
                 .define("TKP_DARWIN_DESKTOP", .when(platforms: [.macOS], traits: ["DarwinDesktop"])),
                 .define("TKP_DARWIN_SECRETS", .when(platforms: [.macOS], traits: ["DarwinSecrets"])),
+                .define("TKP_DARWIN_FILES", .when(platforms: [.macOS], traits: ["FileAccess"])),
+                .define("TKP_DARWIN_MEDIA_LIBRARY", .when(platforms: [.macOS], traits: ["MediaLibrary"])),
                 .unsafeFlags(["-fblocks"], .when(platforms: [.macOS], traits: ["DarwinBluetooth"])),
                 .unsafeFlags(["-fvisibility=hidden"]),
             ],

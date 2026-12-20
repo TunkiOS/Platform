@@ -15,6 +15,20 @@
 #include <unistd.h>
 #include <time.h>
 
+#ifdef TKP_DARWIN_FILES
+#include "TKPFiles.h"
+#include "TKPMediaLibrary.h"
+#include "TKPDesktop.h"
+extern void TKPSharedFileCatalogConfigure(const TKPInterface *core);
+extern const TKPFilesInterface *TKPSharedFileCatalogFiles(void);
+extern const TKPDesktopInterface *TKPSharedFileCatalogDesktop(const TKPDesktopInterface *base);
+extern void TKPSharedFileCatalogShutdown(void);
+#ifdef TKP_DARWIN_MEDIA_LIBRARY
+extern const TKPMediaLibraryInterface *TKPSharedFileCatalogMedia(void);
+#endif
+static const TKPDesktopInterface *file_desktop;
+#endif
+
 static const TKPInterface *backend;
 static bool darwin_started;
 
@@ -55,6 +69,9 @@ static void darwin_shutdown(void) {
 #ifdef TKP_DARWIN_DESKTOP
     desktop_reset();
 #endif
+    #ifdef TKP_DARWIN_FILES
+    TKPSharedFileCatalogShutdown();
+    #endif
     backend->shutdown();
     darwin_started = false;
 }
@@ -100,6 +117,13 @@ static const void *darwin_extension(const char *name, uint32_t version) {
     if (strcmp(name, kTKPBluetoothExtension) == 0) return &darwin_bluetooth;
 #endif
     if (strcmp(name, kTKPPermissionsExtension) == 0) return &darwin_permissions;
+#ifdef TKP_DARWIN_FILES
+    if (strcmp(name, kTKPFilesExtension) == 0) return TKPSharedFileCatalogFiles();
+#ifdef TKP_DARWIN_MEDIA_LIBRARY
+    if (strcmp(name, kTKPMediaLibraryExtension) == 0) return TKPSharedFileCatalogMedia();
+#endif
+    if (strcmp(name, kTKPDesktopExtension) == 0) return file_desktop;
+#endif
 #ifdef TKP_DARWIN_DESKTOP
     if (strcmp(name, kTKPDesktopExtension) == 0) return &darwin_desktop;
 #endif
@@ -112,6 +136,14 @@ static const void *darwin_extension(const char *name, uint32_t version) {
 static void configure_darwin(void) {
     backend = TKPBackendGetInterface(kTKPVersion);
     darwin_interface = *backend;
+#ifdef TKP_DARWIN_FILES
+    TKPSharedFileCatalogConfigure(backend);
+#ifdef TKP_DARWIN_DESKTOP
+    file_desktop = TKPSharedFileCatalogDesktop(&darwin_desktop);
+#else
+    file_desktop = TKPSharedFileCatalogDesktop(NULL);
+#endif
+#endif
     darwin_interface.name = "darwin";
     darwin_interface.initialize = darwin_initialize;
     darwin_interface.shutdown = darwin_shutdown;

@@ -398,6 +398,16 @@ derivation, scan and association completions, timeouts, and link changes.
 A mock Bluetooth service verifies the XPC status and discovery protocol,
 deduplication, and stopping a scan from its callback. Real radio operations need a PureDarwin machine with supported hardware.
 
+### PureDarwin file access and media library
+
+The Darwin trait includes the shared Swift file provider and per-application
+SQLite media catalog. Use the CMake options `TKP_DARWIN_FILE_ACCESS` and
+`TKP_DARWIN_MEDIA_LIBRARY` to control file access and indexing independently.
+The canonical Darwin product includes Swift and C implementation targets;
+disable file access to use the C-only provider. The SDL3 file picker is
+enabled by `DarwinSDL`. The catalog uses POSIX media directories and
+explicit roots, without importing the proprietary media frameworks.
+
 ## Android backend
 
 The Android PAL targets ordinary Activity-based apps on Android 12 (API 31)
