@@ -104,6 +104,8 @@ final class MediaSession {
     let catalog: MediaCatalog
     let handler: TKPMediaLibraryHandler?
     private var timer: DispatchSourceTimer?
+    private var rescanTimer: DispatchSourceTimer?
+    private let timersCanceled = DispatchGroup()
     private let background = PendingWork()
     private var watcher: CatalogWatch?
     private var rescanPending = false
@@ -120,7 +122,6 @@ final class MediaSession {
     }
 
     func start() {
-        watcher = CatalogWatch(queue: work.worker) { [weak self] in self?.scheduleRescan() }
         let timer = DispatchSource.makeTimerSource(queue: work.worker)
         timer.schedule(deadline: .now(), repeating: .seconds(60), leeway: .seconds(10))
         timer.setEventHandler { [weak self] in
@@ -133,15 +134,36 @@ final class MediaSession {
                 notifyIfChanged(old)
             } catch {}
         }
+        timersCanceled.enter()
+        timer.setCancelHandler { [timersCanceled] in timersCanceled.leave() }
         self.timer = timer
+        let rescanTimer = DispatchSource.makeTimerSource(queue: work.worker)
+        rescanTimer.schedule(deadline: .distantFuture)
+        rescanTimer.setEventHandler { [weak self] in self?.rescan() }
+        timersCanceled.enter()
+        rescanTimer.setCancelHandler { [timersCanceled] in timersCanceled.leave() }
+        self.rescanTimer = rescanTimer
+        watcher = CatalogWatch(queue: work.worker) { [weak self] in self?.scheduleRescan() }
+        rescanTimer.resume()
         timer.resume()
     }
 
     func stop() {
         background.cancel()
-        timer?.cancel(); timer = nil
         work.stop()
-        work.worker.async { [self] in watcher?.stop(); watcher = nil }
+        let endedWatcher = work.worker.sync {
+            timer?.cancel(); timer = nil
+            rescanTimer?.cancel(); rescanTimer = nil
+            let endedWatcher = watcher
+            endedWatcher?.stop()
+            watcher = nil
+            return endedWatcher
+        }
+        // Cancellation handlers run on the worker. Drain them before the
+        // consumer can close the shared library.
+        timersCanceled.wait()
+        endedWatcher?.waitUntilStopped()
+        work.worker.sync {}
     }
 
     private func refresh(work: PendingWork) throws {
@@ -153,16 +175,17 @@ final class MediaSession {
     private func scheduleRescan() {
         guard !rescanPending else { return }
         rescanPending = true
-        work.worker.asyncAfter(deadline: .now() + .milliseconds(500)) { [weak self] in
-            guard let self else { return }
-            self.rescanPending = false
-            let old = self.catalog.revision
-            do {
-                try self.background.check()
-                try self.refresh(work: self.background)
-                self.notifyIfChanged(old)
-            } catch {}
-        }
+        rescanTimer?.schedule(deadline: .now() + .milliseconds(500))
+    }
+
+    private func rescan() {
+        rescanPending = false
+        let old = catalog.revision
+        do {
+            try background.check()
+            try refresh(work: background)
+            notifyIfChanged(old)
+        } catch {}
     }
 
     private func preview(_ asset: CatalogAsset, width: UInt32, height: UInt32, work: PendingWork) throws -> Thumbnail {
