@@ -4,6 +4,7 @@
 #include "TKPBluetooth.h"
 #include "TKPDesktop.h"
 #include "TKPFiles.h"
+#include "TKPMediaLibrary.h"
 #include "TKPLocation.h"
 #include "TKPPermissions.h"
 #include "TKPSecrets.h"
@@ -22,6 +23,8 @@ typedef struct TKPLinuxExtensions {
     const TKPLocationInterface *location;
     const TKPPermissionsInterface *permissions;
     void (*shutdown)(void);
+    const TKPMediaLibraryInterface *mediaLibrary;
+    void (*fileShutdown)(void);
 } TKPLinuxExtensions;
 
 __attribute__((visibility("default")))
@@ -34,4 +37,9 @@ __attribute__((visibility("default")))
 void TKPLinuxSetExtensions(const TKPLinuxExtensions *extensions);
 __attribute__((visibility("default")))
 void TKPChromeOSSetExtensions(const TKPLinuxExtensions *extensions);
+void TKPLinuxSetFileExtensions(const TKPFilesInterface *files, const TKPMediaLibraryInterface *media,
+                               const TKPDesktopInterface *desktop, void (*shutdown)(void));
+void TKPChromeOSSetFileExtensions(const TKPFilesInterface *files, const TKPMediaLibraryInterface *media,
+                                  const TKPDesktopInterface *desktop, void (*shutdown)(void));
+
 #endif

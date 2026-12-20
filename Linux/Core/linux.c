@@ -15,6 +15,25 @@ void TKPLinuxSetDBusExtensions(const TKPDesktopInterface *desktop, const TKPWiFi
 void TKPLinuxSetExtensions(const TKPLinuxExtensions *extensions) { linux_services = *extensions; }
 void TKPChromeOSSetExtensions(const TKPLinuxExtensions *extensions) { chromeos_services = *extensions; }
 
+static void set_file_extensions(TKPLinuxExtensions *services, const TKPFilesInterface *files,
+                                const TKPMediaLibraryInterface *media, const TKPDesktopInterface *desktop,
+                                void (*shutdown)(void)) {
+    services->files = files;
+    services->mediaLibrary = media;
+    if (desktop) services->desktop = desktop;
+    services->fileShutdown = shutdown;
+}
+
+void TKPLinuxSetFileExtensions(const TKPFilesInterface *files, const TKPMediaLibraryInterface *media,
+                               const TKPDesktopInterface *desktop, void (*shutdown)(void)) {
+    set_file_extensions(&linux_services, files, media, desktop, shutdown);
+}
+
+void TKPChromeOSSetFileExtensions(const TKPFilesInterface *files, const TKPMediaLibraryInterface *media,
+                                  const TKPDesktopInterface *desktop, void (*shutdown)(void)) {
+    set_file_extensions(&chromeos_services, files, media, desktop, shutdown);
+}
+
 static const void *service_extension(const TKPLinuxExtensions *services, const char *name, uint32_t version) {
     if (!name || !version) return NULL;
     if (services->desktop && strcmp(name, kTKPDesktopExtension) == 0) return services->desktop;
@@ -28,6 +47,7 @@ static const void *service_extension(const TKPLinuxExtensions *services, const c
     }
     if (services->secrets && strcmp(name, kTKPSecretsExtension) == 0) return services->secrets;
     if (services->files && strcmp(name, kTKPFilesExtension) == 0) return services->files;
+    if (services->mediaLibrary && strcmp(name, kTKPMediaLibraryExtension) == 0) return services->mediaLibrary;
     if (services->location && strcmp(name, kTKPLocationExtension) == 0) return services->location;
     if (services->permissions && strcmp(name, kTKPPermissionsExtension) == 0) return services->permissions;
     return backend->extension(name, version);
@@ -40,10 +60,12 @@ static const void *chromeos_extension(const char *name, uint32_t version) {
     return service_extension(&chromeos_services, name, version);
 }
 static void linux_shutdown(void) {
+    if (linux_services.fileShutdown) linux_services.fileShutdown();
     if (linux_services.shutdown) linux_services.shutdown();
     backend->shutdown();
 }
 static void chromeos_shutdown(void) {
+    if (chromeos_services.fileShutdown) chromeos_services.fileShutdown();
     if (chromeos_services.shutdown) chromeos_services.shutdown();
     backend->shutdown();
 }

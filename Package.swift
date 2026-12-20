@@ -35,6 +35,12 @@ let package = Package(
     traits: [
         .trait(name: "Linux", description: "Linux desktop backend", enabledTraits: ["LinuxCore", "SDL", "DBus"]),
         .trait(name: "ChromeOS", description: "Native ChromeOS/openFyde backend", enabledTraits: ["LinuxCore", "SDL", "DBus"]),
+        .trait(name: "FileAccess", description: "Shared authorized filesystem access"),
+        .trait(name: "MediaLibrary", description: "Shared persistent media catalog", enabledTraits: ["FileAccess"]),
+        .trait(name: "MediaJPEG", description: "Swift JPEG thumbnail decoding", enabledTraits: ["MediaLibrary"]),
+        .trait(name: "MediaPNG", description: "PNG thumbnail decoding through libpng", enabledTraits: ["MediaLibrary"]),
+        .trait(name: "MediaFFmpeg", description: "Audio/video metadata and thumbnails through FFmpeg", enabledTraits: ["MediaLibrary"]),
+        .trait(name: "MediaTags", description: "Native audio tag editing through TagLib", enabledTraits: ["MediaFFmpeg"]),
         .trait(name: "LinuxCore", description: "Linux headless core and POSIX services"),
         .trait(name: "SDL", description: "Shared native windows, display, audio and input via SDL3"),
         .trait(name: "DBus", description: "Linux-derived platform services via Swift DBus", enabledTraits: ["LinuxCore"]),
@@ -53,8 +59,10 @@ let package = Package(
         .trait(name: "DarwinSecrets", description: "Darwin keychain storage", enabledTraits: ["DarwinCore"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/PureSwift/Bluetooth.git", from: "8.2.1"),
+        .package(url: "https://github.com/PureSwift/Bluetooth.git", from: "8.2.2", traits: ["DisableCoreBluetoothInterop"]),
         .package(url: "https://github.com/PureSwift/DBus.git", from: "0.3.3"),
+        .package(url: "https://github.com/PureSwift/SQLite.git", exact: "0.2.3"),
+        .package(url: "https://github.com/PureSwift/swift-jpeg.git", revision: "b883b798fe0e87efd5b7ecb8661b738af6eaed2a"),
     ],
     targets: [
         .target(
@@ -95,6 +103,38 @@ let package = Package(
             sources: ["entry.c"],
             cSettings: [.define("TKP_SDL", .when(traits: ["SDL"]))]
         ),
+        .target(name: "TKPFileOS", path: "Backend/FileOS"),
+        .systemLibrary(name: "CFilePNG", path: "Backend/CFilePNG", pkgConfig: "libpng",
+                       providers: [.apt(["libpng-dev"]), .brew(["libpng"])]),
+        .systemLibrary(name: "CFileFFmpeg", path: "Backend/CFileFFmpeg", pkgConfig: "libavformat",
+                       providers: [.apt(["libavformat-dev", "libavcodec-dev", "libavutil-dev", "libswscale-dev"]), .brew(["ffmpeg"])]),
+        .systemLibrary(name: "CFileTagLib", path: "Backend/CFileTagLib", pkgConfig: "taglib_c",
+                       providers: [.apt(["libtagc0-dev"]), .brew(["taglib"])]),
+        .target(
+            name: "TKPFileMedia",
+            dependencies: [
+                .target(name: "CFilePNG", condition: .when(traits: ["MediaPNG"])),
+                .target(name: "CFileFFmpeg", condition: .when(traits: ["MediaFFmpeg"])),
+                .target(name: "CFileTagLib", condition: .when(traits: ["MediaTags"])),
+            ],
+            path: "Backend/FileMedia",
+            cSettings: [
+                .define("TKP_MEDIA_PNG", .when(traits: ["MediaPNG"])),
+                .define("TKP_MEDIA_FFMPEG", .when(traits: ["MediaFFmpeg"])),
+                .define("TKP_MEDIA_TAGS", .when(traits: ["MediaTags"])),
+            ],
+            linkerSettings: [
+                .linkedLibrary("avformat", .when(traits: ["MediaFFmpeg"])),
+                .linkedLibrary("avcodec", .when(traits: ["MediaFFmpeg"])),
+                .linkedLibrary("avutil", .when(traits: ["MediaFFmpeg"])),
+                .linkedLibrary("swscale", .when(traits: ["MediaFFmpeg"])),
+            ]
+        ),
+        .target(
+            name: "TKPFileCatalog",
+            dependencies: ["CTKP", .target(name: "TKPFileMedia", condition: .when(traits: ["MediaLibrary"])), .target(name: "TKPFileOS", condition: .when(traits: ["FileAccess"])), .target(name: "CSDL3", condition: .when(traits: ["SDL"])), .product(name: "SQLite", package: "SQLite", condition: .when(traits: ["FileAccess"])), .product(name: "JPEG", package: "swift-jpeg", condition: .when(traits: ["MediaJPEG"]))],
+            path: "Backend/FileCatalog"
+        ),
         .target(
             name: "TKPLinuxCore",
             dependencies: ["CTKP", "TKPBackendCore"],
@@ -102,7 +142,7 @@ let package = Package(
         ),
         .target(
             name: "TKPLinuxDBus",
-            dependencies: ["CTKP", .product(name: "DBus", package: "DBus", condition: .when(traits: ["DBus"]))],
+            dependencies: ["CTKP", .product(name: "DBus", package: "DBus", condition: .when(traits: ["DBus"])), .target(name: "TKPFileCatalog", condition: .when(traits: ["FileAccess"]))],
             path: "Linux/DBus"
         ),
         .target(
@@ -157,6 +197,11 @@ let package = Package(
                 .linkedFramework("CoreFoundation", .when(platforms: [.macOS], traits: ["DarwinSecrets"])),
                 .linkedFramework("Security", .when(platforms: [.macOS], traits: ["DarwinSecrets"])),
             ]
+        ),
+        .executableTarget(
+            name: "tkp-file-catalog-tests",
+            dependencies: ["CTKP", "TKPBackendCore", "TKPFileCatalog"],
+            path: "Tests/FileCatalog"
         ),
         .executableTarget(
             name: "tkp-swift-tests",

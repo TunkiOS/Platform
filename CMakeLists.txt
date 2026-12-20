@@ -76,7 +76,7 @@ set(CMAKE_C_EXTENSIONS ON)
 set(_tkp_headers
   include/TKP.h include/TKPAccessibility.h include/TKPAudio.h include/TKPBluetooth.h
   include/TKPDesktop.h include/TKPDisplay.h include/TKPInput.h include/TKPLoader.h
-  include/TKPLocation.h include/TKPFiles.h include/TKPMedia.h include/TKPLog.h include/TKPMIDI.h include/TKPNetwork.h include/TKPPermissions.h include/TKPSecrets.h
+  include/TKPLocation.h include/TKPFiles.h include/TKPMedia.h include/TKPMediaLibrary.h include/TKPLog.h include/TKPMIDI.h include/TKPNetwork.h include/TKPPermissions.h include/TKPSecrets.h
   include/TKPStorage.h include/TKPWiFi.h include/TKPWindowing.h)
 
 add_library(TKPHeaders INTERFACE)
@@ -253,11 +253,12 @@ if(TKP_BUILD_SWIFT)
   endif()
   if(NOT TARGET Bluetooth AND NOT TARGET Bluetooth::Bluetooth AND TKP_FETCH_BLUETOOTH)
     include(FetchContent)
-    FetchContent_Declare(Bluetooth GIT_REPOSITORY https://github.com/PureSwift/Bluetooth.git GIT_TAG 8.2.1)
+    FetchContent_Declare(Bluetooth GIT_REPOSITORY https://github.com/PureSwift/Bluetooth.git GIT_TAG 8.2.2)
     FetchContent_GetProperties(Bluetooth)
     if(NOT bluetooth_POPULATED)
       FetchContent_Populate(Bluetooth)
       add_subdirectory(${bluetooth_SOURCE_DIR} ${bluetooth_BINARY_DIR} EXCLUDE_FROM_ALL)
+      target_compile_definitions(Bluetooth PRIVATE DisableCoreBluetoothInterop)
     endif()
   endif()
   if(TARGET Bluetooth::Bluetooth)

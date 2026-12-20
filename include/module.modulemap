@@ -9,6 +9,7 @@ module CTKP {
     header "TKPLocation.h"
     header "TKPFiles.h"
     header "TKPMedia.h"
+    header "TKPMediaLibrary.h"
     header "TKPLog.h"
     header "TKPMIDI.h"
     header "TKPNetwork.h"
