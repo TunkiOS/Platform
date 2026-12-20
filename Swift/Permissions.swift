@@ -5,7 +5,7 @@ import Foundation
 
 /// What a permission is for.
 public enum Permission: Hashable, CaseIterable {
-    case location, bluetooth, notifications, camera, microphone, contacts, calendars, photos, motion, localNetwork
+    case location, bluetooth, notifications, camera, microphone, contacts, calendars, photos, motion, localNetwork, nearbyWiFi
 
     fileprivate var raw: TKPPermission {
         switch self {
@@ -19,6 +19,7 @@ public enum Permission: Hashable, CaseIterable {
         case .photos: .photos
         case .motion: .motion
         case .localNetwork: .localNetwork
+        case .nearbyWiFi: .nearbyWiFi
         }
     }
 
