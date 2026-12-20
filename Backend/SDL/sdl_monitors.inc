@@ -34,19 +34,25 @@ static sdl_monitor *monitor_find(TKPMonitorID identifier) {
     return NULL;
 }
 static bool monitor_known(TKPMonitorID identifier) {
+#ifdef TKP_SERVICE_MONITORS
+    if (service_native) return service_monitor_info(identifier) != NULL;
+#endif
 #ifdef TKP_XRANDR
     if (randr_display) return randr_monitor_by_id(identifier) != NULL;
 #endif
 #ifdef TKP_WLR
     if (wlr_ready) return wlr_info(identifier) != NULL;
 #endif
-#ifdef TKP_SERVICE_MONITORS
-    if (service_native) return service_monitor_info(identifier) != NULL;
-#endif
     return monitor_find(identifier) != NULL;
 }
 #if defined(TKP_XRANDR) || defined(TKP_WLR) || defined(TKP_SERVICE_MONITORS)
 static bool monitor_available(TKPMonitorID identifier) {
+#ifdef TKP_SERVICE_MONITORS
+    if (service_native) {
+        TKPMonitorInfo *entry = service_monitor_info(identifier);
+        return entry && entry->enabled;
+    }
+#endif
 #ifdef TKP_XRANDR
     if (randr_display) {
         randr_monitor *entry = randr_monitor_by_id(identifier);
@@ -56,12 +62,6 @@ static bool monitor_available(TKPMonitorID identifier) {
 #ifdef TKP_WLR
     if (wlr_ready) {
         TKPMonitorInfo *entry = wlr_info(identifier);
-        return entry && entry->enabled;
-    }
-#endif
-#ifdef TKP_SERVICE_MONITORS
-    if (service_native) {
-        TKPMonitorInfo *entry = service_monitor_info(identifier);
         return entry && entry->enabled;
     }
 #endif
@@ -260,8 +260,7 @@ static TKPStatus monitors_refresh(SDL_DisplayID removed, bool *changed) {
 #endif
 #ifdef TKP_SERVICE_MONITORS
     bool service_changed = false;
-    const char *service_driver = SDL_GetCurrentVideoDriver();
-    if (service_driver && !strcmp(service_driver, "wayland")
+    if (service_monitor_driver_available()
 #ifdef TKP_WLR
         && !wlr_ready
 #endif
@@ -436,14 +435,14 @@ static TKPStatus monitor_copy_snapshot(const TKPMonitorSnapshot **out) {
 }
 
 static bool monitor_mode_known(TKPMonitorID monitor, TKPMonitorModeID mode) {
+#ifdef TKP_SERVICE_MONITORS
+    if (service_native) return service_monitor_mode(monitor, mode) != 0;
+#endif
 #ifdef TKP_XRANDR
     if (randr_display) return randr_mode_id(monitor, mode, NULL);
 #endif
 #ifdef TKP_WLR
     if (wlr_ready) return wlr_find_mode(wlr_find_head(monitor), mode) != NULL;
-#endif
-#ifdef TKP_SERVICE_MONITORS
-    if (service_native) return service_monitor_mode(monitor, mode) != 0;
 #endif
     sdl_monitor *entry = monitor_find(monitor);
     if (!entry) return false;
