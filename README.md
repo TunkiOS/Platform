@@ -393,15 +393,15 @@ XPC service. It passes raw advertising data and service filters to clients,
 maintains per-connection service and characteristic handles, discovers CCCDs,
 and routes GATT reads, writes, notifications and disconnects to the event loop.
 The peripheral interface publishes dynamic services with read/write callbacks,
-subscriptions and advertising. Version 2 publication has an asynchronous
-completion callback. Version 3 adds separate GATT client and server tables.
+subscriptions and advertising. Publication has an asynchronous completion callback. The Bluetooth interface
+includes optional instance-aware GATT client and server tables.
 The client reports instance IDs scoped to the connection and attribute database,
 including included services and descriptors, and reports asynchronous
 notification registration results and native ATT errors. The server accepts
 individually registered services with local instance IDs, descriptors,
 permissions and included services. Remote requests are delivered asynchronously
 and answered by transaction ID, and notifications target subscribed centrals.
-Version 1 and 2 retain the UUID-based interface. Older system images continue to support privileged status and unfiltered
+Providers that do not offer instance-aware operations can use the UUID-based interface. Older system images continue to support privileged status and unfiltered
 discovery through the `org.puredarwin.bluetoothd` service and its line-based
 command interface.
 
