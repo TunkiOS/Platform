@@ -160,6 +160,7 @@ int main(int argc, char **argv) {
     CHECK(files && files->version == 1 && files->start && files->perform && files->openReference);
     const TKPMediaLibraryInterface *catalog = core->extension(kTKPMediaLibraryExtension, kTKPMediaLibraryVersion);
     CHECK(catalog && catalog->version == 1 && catalog->perform);
+    CHECK(desktop->openURL && desktop->openURL("https://example.invalid/tunki-smoke") == kTKPStatusSuccess);
     char temp[] = "/tmp/tkp-chromeos-file-XXXXXX";
     int descriptor = mkstemp(temp); CHECK(descriptor >= 0); CHECK(write(descriptor, data, sizeof data) == sizeof data); close(descriptor);
     TKPFileDescriptor file = { .size = sizeof file };
