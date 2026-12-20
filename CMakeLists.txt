@@ -194,6 +194,13 @@ if(TKP_BUILD_TESTS)
       target_link_libraries(tkp_darwin_wifi_tests PRIVATE TKPHeaders)
       add_test(NAME tkp_darwin_wifi_tests COMMAND tkp_darwin_wifi_tests)
     endif()
+    if(TKP_DARWIN_BLUETOOTH)
+      add_executable(tkp_darwin_bluetooth_tests Tests/darwin_bluetooth_tests.c)
+      target_compile_options(tkp_darwin_bluetooth_tests PRIVATE -fblocks)
+      target_link_libraries(tkp_darwin_bluetooth_tests PRIVATE TKPHeaders Threads::Threads)
+      add_test(NAME tkp_darwin_bluetooth_tests COMMAND tkp_darwin_bluetooth_tests)
+      set_tests_properties(tkp_darwin_bluetooth_tests PROPERTIES TIMEOUT 15)
+    endif()
   endif()
 
   # Compile-time layout checks: passes when the object builds.

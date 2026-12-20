@@ -230,7 +230,8 @@ system daemon can be left disabled. On macOS, `Scripts/test-darwin.sh` checks
 trait gating, the loader, timers, dummy SDL surfaces and service validation.
 An emulated IO80211Family interface exercises Wi-Fi wire records, WPA2 key
 derivation, scan and association completions, timeouts, and link changes.
-Real radio operations need a PureDarwin machine with supported hardware.
+A mock Bluetooth service verifies the XPC status and discovery protocol,
+deduplication, and stopping a scan from its callback. Real radio operations need a PureDarwin machine with supported hardware.
 
 ## The C contract's rules
 
