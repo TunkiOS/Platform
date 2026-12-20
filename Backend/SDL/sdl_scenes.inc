@@ -503,14 +503,14 @@ static void service_monitor_publish(void) {
 #endif
 #ifdef TKP_NATIVE_MONITOR_CONFIGURATION
 static TKPMonitorResult desktop_monitor_configure(const TKPMonitorRequest *configuration, uint64_t *transaction) {
+#ifdef TKP_SERVICE_MONITORS
+    if (service_native) return service_monitor_configure(configuration, transaction);
+#endif
 #ifdef TKP_XRANDR
     if (randr_display) return randr_configure(configuration, transaction);
 #endif
 #ifdef TKP_WLR
     if (wlr_ready) return wlr_configure(configuration, transaction);
-#endif
-#ifdef TKP_SERVICE_MONITORS
-    if (service_native) return service_monitor_configure(configuration, transaction);
 #endif
     return kTKPMonitorResultUnsupported;
 }
