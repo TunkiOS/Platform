@@ -1,0 +1,5 @@
+module CFileTagLib [system] {
+    header "shim.h"
+    link "tag_c"
+    export *
+}
