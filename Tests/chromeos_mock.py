@@ -91,6 +91,15 @@ class Manager(ShillObject):
         self.device.update('Powered', v('b', False))
 
 
+class AshURL(ServiceInterface):
+    def __init__(self):
+        super().__init__('org.chromium.UrlHandlerServiceInterface')
+
+    @method()
+    def OpenUrl(self, url: 's'):
+        assert url == 'https://example.invalid/tunki-smoke'
+
+
 class Power(ServiceInterface):
     def __init__(self):
         super().__init__('org.chromium.PowerManager')
@@ -558,6 +567,7 @@ async def main():
     bus.export(WIFI, device)
     bus.export(NETWORK, Network(device))
     bus.export('/org/chromium/PowerManager', Power())
+    bus.export('/org/chromium/UrlHandlerService', AshURL())
     bluez = BlueZDevice()
     bus.export('/org/bluez/hci0', BlueZAdapter(bluez))
     bus.export('/org/bluez/hci0', BlueZGattManager(bus))
@@ -575,7 +585,7 @@ async def main():
     bus.export('/org/freedesktop/GeoClue2/Manager', GeoManager())
     bus.export('/org/freedesktop/GeoClue2/Client/1', GeoClient())
     bus.export('/org/freedesktop/GeoClue2/Location/1', GeoLocation())
-    for name in ('org.tunki.TestSecrets', 'org.freedesktop.GeoClue2', 'org.chromium.flimflam', 'org.chromium.PowerManager', 'org.bluez', 'org.chromium.bluetooth.Manager', 'org.chromium.bluetooth'):
+    for name in ('org.tunki.TestSecrets', 'org.freedesktop.GeoClue2', 'org.chromium.flimflam', 'org.chromium.PowerManager', 'org.chromium.UrlHandlerService', 'org.bluez', 'org.chromium.bluetooth.Manager', 'org.chromium.bluetooth'):
         await bus.request_name(name)
     print('ready', flush=True)
     await bus.wait_for_disconnect()
