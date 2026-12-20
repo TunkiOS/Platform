@@ -117,8 +117,17 @@ static TKPStatus native_gatt_notifications(uint64_t token, const char *identifie
     return sent ? kTKPStatusSuccess : kTKPStatusUnavailable;
 }
 
+static TKPStatus native_gatt_rssi(uint64_t token, const char *identifier) {
+    NativeDevice *device = native_find(identifier);
+    if (!bluetooth_native || !device) return kTKPStatusUnavailable;
+    CFMutableDictionaryRef fields = native_link_fields(device);
+    uint64_t sent = native_instance_send(device, CFSTR("readRSSI"), fields, NativeInstanceRSSI, token, 0, false);
+    CFRelease(fields);
+    return sent ? kTKPStatusSuccess : kTKPStatusUnavailable;
+}
+
 static bool native_instance_reply(NativeRequest *request, CFTypeRef payload, bool failed) {
-    if (request->operation < NativeInstanceServices || request->operation > NativeInstanceSubscribe) return false;
+    if (request->operation < NativeInstanceServices || request->operation > NativeInstanceRSSI) return false;
     NativeDevice *device = native_find(request->device);
     bool stale = !device || device->instanceEpoch != request->instanceEpoch;
     char *domain = failed ? native_copy_string(native_get(payload, CFSTR("domain"))) : NULL;
@@ -157,6 +166,12 @@ static bool native_instance_reply(NativeRequest *request, CFTypeRef payload, boo
     } else if (request->operation == NativeInstanceWrite) {
         if (native_gatt_handler.writeFinished)
             native_gatt_handler.writeFinished(native_gatt_handler.context, request->token, request->device, request->instance, result);
+    } else if (request->operation == NativeInstanceRSSI) {
+        CFTypeRef value = native_get(native_get(payload, CFSTR("rssi")), CFSTR("_0"));
+        int64_t rssi = valid ? native_integer(value, 127) : 127;
+        if (rssi < -127 || rssi > 20) rssi = 127;
+        if (native_gatt_handler.rssiRead)
+            native_gatt_handler.rssiRead(native_gatt_handler.context, request->token, request->device, (int32_t)rssi, result);
     } else {
         if (request->operation == NativeInstanceSubscribeDiscovery && valid) {
             CFTypeRef descriptors = native_get(native_get(payload, CFSTR("descriptors")), CFSTR("_0"));
@@ -223,5 +238,5 @@ static const TKPGATTClientInterface darwin_gatt_client = {
     .size = sizeof(TKPGATTClientInterface), .setHandler = native_gatt_set_handler,
     .discoverServices = native_gatt_services, .discoverIncludedServices = native_gatt_included,
     .discoverCharacteristics = native_gatt_characteristics, .discoverDescriptors = native_gatt_descriptors,
-    .read = native_gatt_read, .write = native_gatt_write, .setNotifications = native_gatt_notifications,
+    .read = native_gatt_read, .write = native_gatt_write, .setNotifications = native_gatt_notifications, .readRSSI = native_gatt_rssi,
 };
