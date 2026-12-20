@@ -1,5 +1,6 @@
 #if MediaLibrary
 import CTKP
+import TKPFileMedia
 import Foundation
 #if MediaJPEG
 import JPEG
@@ -16,7 +17,12 @@ struct Thumbnail {
 }
 
 func supportsThumbnail(_ mime: String?) -> Bool {
-    return mime == "image/jpeg" || mime == "image/png"
+    if mime == "image/jpeg" || mime == "image/png" { return true }
+    #if MediaFFmpeg
+    return mime?.hasPrefix("video/") == true || mime?.hasPrefix("audio/") == true
+    #else
+    return false
+    #endif
 }
 
 func thumbnail(_ asset: CatalogAsset, store: GrantStore, width: UInt32, height: UInt32, work: PendingWork) throws -> Thumbnail {
@@ -25,6 +31,14 @@ func thumbnail(_ asset: CatalogAsset, store: GrantStore, width: UInt32, height: 
     }
     let grant = try store.authorized(asset.file.reference, access: .read)
     let fd = try grant.openItem(asset.file.reference.url, flags: O_RDONLY)
+    if mime.hasPrefix("video/") || mime.hasPrefix("audio/") {
+        var pixels: UnsafeMutablePointer<UInt8>?
+        var actualWidth: UInt32 = 0, actualHeight: UInt32 = 0
+        let status = TKPFileMediaVideoPreview(fd.fd, width, height, &pixels, &actualWidth, &actualHeight)
+        defer { free(pixels) }
+        guard status == 0, let pixels else { throw AccessFailure(status == 1 ? .unsupported : .ioError) }
+        return try nativeRGBPreview(pixels, width: actualWidth, height: actualHeight, work: work)
+    }
     guard let (w, h) = imageDimensions(fd), w <= 8192, h <= 8192, UInt64(w) * UInt64(h) <= 16_000_000 else {
         throw AccessFailure(.unsupported)
     }
@@ -39,6 +53,18 @@ func thumbnail(_ asset: CatalogAsset, store: GrantStore, width: UInt32, height: 
         guard length > 0 else { throw failureFromErrno() }
         offset += length
     }
+    #if MediaPNG
+    if mime == "image/png" {
+        var pixels: UnsafeMutablePointer<UInt8>?
+        var actualWidth: UInt32 = 0, actualHeight: UInt32 = 0
+        let status = bytes.withUnsafeBytes { buffer in
+            TKPFileMediaPNGPreview(buffer.baseAddress, buffer.count, width, height, &pixels, &actualWidth, &actualHeight)
+        }
+        defer { free(pixels) }
+        guard status == 0, let pixels else { throw AccessFailure(.ioError) }
+        return try nativeRGBPreview(pixels, width: actualWidth, height: actualHeight, work: work)
+    }
+    #endif
     if w <= width && h <= height { return Thumbnail(bytes: Data(bytes), mime: mime) }
     #if MediaJPEG
     if mime == "image/jpeg" {
@@ -55,6 +81,15 @@ func thumbnail(_ asset: CatalogAsset, store: GrantStore, width: UInt32, height: 
     }
     #endif
     throw AccessFailure(.unsupported)
+}
+
+private func nativeRGBPreview(_ pixels: UnsafePointer<UInt8>, width: UInt32, height: UInt32, work: PendingWork) throws -> Thumbnail {
+    guard width > 0, height > 0, width <= 2048, height <= 2048 else { throw AccessFailure(.ioError) }
+    let bytes = try bmp(width: Int(width), height: Int(height), work: work) { x, y in
+        let offset = (y * Int(width) + x) * 3
+        return (pixels[offset], pixels[offset+1], pixels[offset+2])
+    }
+    return Thumbnail(bytes: bytes, mime: "image/bmp")
 }
 
 // Generate an uncompressed, bounded 24-bit BMP without a second codec dependency.
