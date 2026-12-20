@@ -348,7 +348,7 @@ static void mock_native_request(MockConnection *peer, xpc_object_t message) {
         CFArrayRef array = CFArrayCreate(NULL, (const void **)&written, 1, &kCFTypeArrayCallBacks);
         CFDictionarySetValue(event, CFSTR("writes"), array);
         mock_emit(peer, 0, CFSTR("serverWrite"), event, false);
-        native_put_integer(event, CFSTR("configuration"), 1);
+        native_put_integer(event, CFSTR("configuration"), instance_server_test ? 2 : 1);
         native_put_integer(event, CFSTR("handle"), 12);
         mock_emit(peer, 0, CFSTR("subscription"), event, false);
         CFRelease(array); CFRelease(written); CFRelease(event);
@@ -508,7 +508,7 @@ static void instance_server_write(void *context, const char *transaction, const 
 }
 static void instance_server_subscription(void *context, const char *central, TKPGATTAttributeID attribute, uint16_t configuration) {
     (void)context;
-    CHECK(!strcmp(central, native_central) && attribute == 101 && configuration == 1);
+    CHECK(!strcmp(central, native_central) && attribute == 101 && configuration == 2);
     instance_server_subscribed++;
 }
 static void instance_notification_callback(void *context, uint64_t token, const char *central, TKPGATTAttributeID characteristic, TKPGATTResult result) {
@@ -517,17 +517,24 @@ static void instance_notification_callback(void *context, uint64_t token, const 
     instance_notified++;
 }
 
+static unsigned instance_capacity_events;
+static void instance_capacity_changed(void *context) {
+    (void)context;
+    instance_capacity_events++;
+}
+
 static void test_instance_server(void) {
     instance_server_test = true;
     const TKPGATTServerInterface *server = darwin_bluetooth.gattServer;
     CHECK(server);
     TKPGATTServerHandler handler = {.size = sizeof handler, .published = instance_published_callback,
         .unpublished = instance_unpublished_callback, .read = instance_server_read, .write = instance_server_write,
-        .subscriptionChanged = instance_server_subscription, .notificationFinished = instance_notification_callback};
+        .subscriptionChanged = instance_server_subscription, .notificationFinished = instance_notification_callback,
+        .notificationCapacityChanged = instance_capacity_changed};
     server->setHandler(&handler);
     TKPGATTLocalAttribute descriptor = {.identifier = 102, .uuid = "2901", .permissions = kTKPGATTAttributeRead};
     TKPGATTLocalCharacteristic characteristic = {.attribute = {.identifier = 101, .uuid = "2A37",
-        .permissions = kTKPGATTAttributeRead | kTKPGATTAttributeWrite}, .properties = kTKPGATTRead | kTKPGATTWrite | kTKPGATTNotify,
+        .permissions = kTKPGATTAttributeRead | kTKPGATTAttributeWrite}, .properties = kTKPGATTRead | kTKPGATTWrite | kTKPGATTIndicate,
         .descriptors = &descriptor, .descriptorCount = 1};
     TKPGATTLocalService service = {.identifier = 100, .uuid = "180D", .primary = true, .characteristics = &characteristic, .characteristicCount = 1};
     CHECK(server->publish(20, &service) == kTKPStatusSuccess);
@@ -537,7 +544,14 @@ static void test_instance_server(void) {
     CHECK(darwin_bluetooth.startAdvertising("Heartrate", uuids, 1) == kTKPStatusSuccess);
     pump_until(&instance_server_subscribed, 1);
     CHECK(instance_server_reads == 1 && instance_server_writes == 1);
-    CHECK(server->notify(21, native_central, 101, (const uint8_t[]){1,2,3}, 3) == kTKPStatusSuccess); pump_until(&instance_notified, 1);
+    const char *targets[] = {native_central};
+    CHECK(server->canNotify(targets, 1, 101, 3) == kTKPStatusSuccess);
+    CHECK(server->notify(21, native_central, 101, (const uint8_t[]){1,2,3}, 3) == kTKPStatusSuccess);
+    CHECK(server->canNotify(targets, 1, 101, 3) == kTKPStatusNoMemory);
+    CHECK(server->notify(21, native_central, 101, (const uint8_t[]){1,2,3}, 3) == kTKPStatusNoMemory);
+    pump_until(&instance_notified, 1);
+    CHECK(instance_capacity_events == 1);
+    CHECK(server->canNotify(targets, 1, 101, 3) == kTKPStatusSuccess);
     CHECK(server->unpublish(22, 100) == kTKPStatusSuccess); pump_until(&instance_unpublished, 1);
     CHECK(server->notify(23, native_central, 101, NULL, 0) == kTKPStatusStale);
     server->setHandler(NULL);
