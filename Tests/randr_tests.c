@@ -51,7 +51,8 @@ static TKPMonitorResult configure(TKPMonitorRequest *request) {
     return result;
 }
 int main(int argc, char **argv) {
-    CHECK(argc == 2);
+    CHECK(argc == 2 || (argc == 3 && !strcmp(argv[2], "--readonly")));
+    bool readonly = argc == 3;
     TKPLibraryRef library;
     CHECK(TKPLibraryOpen(argv[1], kTKPVersion, &pal, &library) == kTKPStatusSuccess);
     TKPHost host = {.size = sizeof host, .deliverEvent = event};
@@ -61,6 +62,28 @@ int main(int argc, char **argv) {
     pal->pumpEvents(0);
     const TKPMonitorSnapshot *before = snapshot();
     fprintf(stderr, "initial revision %llu\n", (unsigned long long)before->revision);
+    if (readonly) {
+        CHECK(before->count > 0);
+        CHECK(!(before->capabilities & (kTKPMonitorCapabilityConfigureMode | kTKPMonitorCapabilityConfigurePosition |
+            kTKPMonitorCapabilityConfigureScale | kTKPMonitorCapabilityConfigureRotation |
+            kTKPMonitorCapabilityConfigurePrimary | kTKPMonitorCapabilityConfigureEnabled |
+            kTKPMonitorCapabilityConfigureMirror | kTKPMonitorCapabilityTemporary | kTKPMonitorCapabilityPersistent)));
+        const TKPMonitorInfo *item = &before->monitors[0];
+        TKPMonitorConfiguration change = {.size = sizeof change, .monitor = item->identifier,
+            .changes = kTKPMonitorCapabilityConfigurePosition, .position = {100, 100}};
+        TKPMonitorRequest request = {.size = sizeof request, .operation = kTKPMonitorOperationTemporary,
+            .revision = before->revision, .configurations = &change, .configurationCount = 1};
+        CHECK(configure(&request) == kTKPMonitorResultUnsupported && !token);
+        const TKPMonitorSnapshot *after = snapshot();
+        const TKPMonitorInfo *actual = find(after, item->identifier);
+        CHECK(actual && actual->bounds.origin.x == item->bounds.origin.x && actual->bounds.origin.y == item->bounds.origin.y);
+        monitors->destroySnapshot(after);
+        monitors->destroySnapshot(before);
+        pal->shutdown();
+        TKPLibraryClose(library);
+        puts("Xwayland monitor discovery tests passed");
+        return 0;
+    }
     const TKPMonitorInfo *first = NULL, *second = NULL;
     for (size_t i = 0; i < before->count; ++i) {
         const TKPMonitorInfo *item = &before->monitors[i];
