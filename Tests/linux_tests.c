@@ -4,6 +4,7 @@
 #include "TKPBluetooth.h"
 #include "TKPDisplay.h"
 #include "TKPDesktop.h"
+#include "TKPMediaLibrary.h"
 #include "TKPInput.h"
 #include "TKPLog.h"
 #include "TKPWiFi.h"
@@ -69,6 +70,22 @@ int main(int argc, char **argv) {
     }
     TKPHost host = { .size = sizeof host, .deliverEvent = deliver };
     CHECK(table->initialize(&host) == kTKPStatusSuccess);
+    const TKPFilesInterface *files = table->extension(kTKPFilesExtension, kTKPFilesVersion);
+    const TKPMediaLibraryInterface *media = table->extension(kTKPMediaLibraryExtension, kTKPMediaLibraryVersion);
+    if (strcmp(argv[2], "linux") == 0) {
+        CHECK(files && files->version == 1 && files->start && files->perform && files->openReference);
+        CHECK(media && media->version == 1 && media->start && media->perform && media->open);
+        char path[] = "/tmp/tkp-linux-file-XXXXXX";
+        int fd = mkstemp(path);
+        CHECK(fd >= 0 && write(fd, "x", 1) == 1);
+        close(fd);
+        TKPFileDescriptor opened = { .size = sizeof opened };
+        CHECK(files->open(path, kTKPFileRead, &opened) == kTKPStatusSuccess && opened.length == 1);
+        close(opened.descriptor); unlink(path);
+    } else if (headless || strcmp(argv[2], "sdl") == 0) {
+        CHECK(!files && !media);
+    }
+
     CHECK(table->displayCount() > 0);
     TKPDisplayInfo info = { .size = sizeof info };
     CHECK(table->displayInfo(0, &info) == kTKPStatusSuccess && info.frame.size.width > 0);
