@@ -14,7 +14,7 @@
 typedef struct MockConnection {
     dispatch_queue_t queue;
     xpc_handler_t handler;
-    bool resumed;
+    bool resumed, legacyEndpoint;
 } MockConnection;
 static MockConnection *mock_connection;
 static bool native_mode;
@@ -22,10 +22,11 @@ static void mock_native_request(MockConnection *peer, xpc_object_t message);
 static void mock_native_adapter(MockConnection *peer);
 
 static xpc_connection_t mock_connect(const char *service, dispatch_queue_t queue, uint64_t flags) {
-    CHECK(strcmp(service, "org.puredarwin.bluetoothd") == 0 && flags == 0 && !mock_connection);
+    CHECK((strcmp(service, "org.pureswift.bluetoothd") == 0 || strcmp(service, "org.puredarwin.bluetoothd") == 0) && flags == 0 && !mock_connection);
     mock_connection = calloc(1, sizeof *mock_connection);
     CHECK(mock_connection);
     mock_connection->queue = queue;
+    mock_connection->legacyEndpoint = strcmp(service, "org.puredarwin.bluetoothd") == 0;
     return (xpc_connection_t)mock_connection;
 }
 static uid_t mock_euid(void) { return 0; }
@@ -54,6 +55,10 @@ static void mock_send(xpc_connection_t connection, xpc_object_t message) {
     xpc_retain(message);
     dispatch_async(peer->queue, ^{
         const char *command = xpc_dictionary_get_string(message, "command");
+        if (!native_mode && !peer->legacyEndpoint) {
+            peer->handler((xpc_object_t)XPC_ERROR_CONNECTION_INVALID);
+            xpc_release(message); return;
+        }
         if (native_mode && !command) { mock_native_request(peer, message); xpc_release(message); return; }
         CHECK(command);
         if (strcmp(command, "status") == 0) {
@@ -350,7 +355,7 @@ static void test_native(void) {
     TKPBluetoothHandler handler = {.size=sizeof handler, .stateChanged=state_changed, .deviceDiscovered=native_discovery_callback, .connected=native_connect_callback, .servicesDiscovered=native_services_callback, .characteristicsDiscovered=native_characteristics_callback, .valueUpdated=native_value_callback, .writeFinished=native_write_callback};
     unsigned expected = state_changes + 1;
     darwin_bluetooth.setHandler(&handler); pump_until(&state_changes, expected);
-    CHECK(bluetooth_native);
+    CHECK(bluetooth_native && !mock_connection->legacyEndpoint);
     const char *services[] = {"180D"};
     CHECK(darwin_bluetooth.startScan(services, 1, true) == kTKPStatusSuccess); pump_until(&native_discovered, 1);
     darwin_bluetooth.stopScan();
