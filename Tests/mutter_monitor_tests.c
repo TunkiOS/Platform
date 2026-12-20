@@ -51,8 +51,10 @@ static TKPMonitorResult configure(TKPMonitorRequest *request) {
     return result;
 }
 int main(int argc, char **argv) {
-    CHECK(argc == 2 || (argc == 3 && !strcmp(argv[2], "--denied")));
-    bool denied = argc == 3;
+    CHECK(argc == 2 || (argc == 3 && (!strcmp(argv[2], "--denied") || !strcmp(argv[2], "--x11") || !strcmp(argv[2], "--mirror"))));
+    bool mirror = argc == 3 && !strcmp(argv[2], "--mirror");
+    bool denied = argc == 3 && !strcmp(argv[2], "--denied");
+    bool x11 = argc == 3 && !strcmp(argv[2], "--x11");
     TKPLibraryRef library;
     CHECK(TKPLibraryOpen(argv[1], kTKPVersion, &pal, &library) == kTKPStatusSuccess);
     TKPHost host = {.size = sizeof host, .deliverEvent = event};
@@ -68,12 +70,39 @@ int main(int argc, char **argv) {
         fprintf(stderr, "%s %llu enabled=%d position=%.0f,%.0f capabilities=%x scale=%.2f\n", item->name,
                 (unsigned long long)item->identifier, item->enabled, item->bounds.origin.x, item->bounds.origin.y,
                 item->capabilities, item->scale);
-        if (!strcmp(item->name, "Meta-0"))
+        if (!strcmp(item->name, x11 ? "DUMMY0" : "Meta-0"))
             first = item;
-        if (!strcmp(item->name, "Meta-1"))
+        if (!strcmp(item->name, x11 ? "DUMMY1" : "Meta-1"))
             second = item;
     }
     CHECK(first && second);
+    if (mirror) {
+        CHECK(second->capabilities & kTKPMonitorCapabilityConfigureMirror);
+        TKPMonitorConfiguration change = {.size = sizeof change, .monitor = second->identifier,
+            .changes = kTKPMonitorCapabilityConfigureMirror, .mirrorSource = first->identifier};
+        TKPMonitorRequest request = {.size = sizeof request, .operation = kTKPMonitorOperationValidate,
+            .revision = before->revision, .configurations = &change, .configurationCount = 1};
+        CHECK(configure(&request) == kTKPMonitorResultSuccess);
+        request.operation = kTKPMonitorOperationTemporary;
+        CHECK(configure(&request) == kTKPMonitorResultSuccess && token);
+        uint64_t transaction = token;
+        const TKPMonitorSnapshot *after = snapshot();
+        const TKPMonitorInfo *actual = find(after, second->identifier);
+        CHECK(actual && actual->mirrorSource == first->identifier && actual->bounds.origin.x == first->bounds.origin.x);
+        request = (TKPMonitorRequest){.size = sizeof request, .operation = kTKPMonitorOperationRollback,
+            .revision = after->revision, .transaction = transaction};
+        CHECK(configure(&request) == kTKPMonitorResultSuccess);
+        monitors->destroySnapshot(after);
+        after = snapshot();
+        actual = find(after, second->identifier);
+        CHECK(actual && !actual->mirrorSource && actual->bounds.origin.x == second->bounds.origin.x);
+        monitors->destroySnapshot(after);
+        monitors->destroySnapshot(before);
+        pal->shutdown();
+        TKPLibraryClose(library);
+        puts("Mutter mirrored monitor configuration tests passed");
+        return 0;
+    }
     if (denied) {
         CHECK(!(before->capabilities & kTKPMonitorCapabilityTemporary));
         TKPMonitorConfiguration change = {.size = sizeof change,
