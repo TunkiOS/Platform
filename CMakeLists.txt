@@ -189,6 +189,11 @@ if(TKP_BUILD_TESTS)
     endif()
     add_test(NAME tkp_darwin_tests COMMAND tkp_darwin_tests $<TARGET_FILE:TKPDarwin>)
     set_tests_properties(tkp_darwin_tests PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy")
+    if(TKP_DARWIN_WIFI)
+      add_executable(tkp_darwin_wifi_tests Tests/darwin_wifi_tests.c)
+      target_link_libraries(tkp_darwin_wifi_tests PRIVATE TKPHeaders)
+      add_test(NAME tkp_darwin_wifi_tests COMMAND tkp_darwin_wifi_tests)
+    endif()
   endif()
 
   # Compile-time layout checks: passes when the object builds.

@@ -258,6 +258,8 @@ static void wifi_operation_tick(void *context) {
 static TKPStatus wifi_begin_operation(const char *name, uint64_t request, bool joining, WifiOperation **out) {
     if (!wifi_valid_interface(name)) return kTKPStatusInvalid;
     if (!darwin_started || !wifi_power(name) || wifi_operation(name)) return kTKPStatusUnavailable;
+    int state = wifi_state(name);
+    if (state < 0 || state == PD_WIFI_AUTHENTICATING || state == PD_WIFI_ASSOCIATING) return kTKPStatusUnavailable;
     /* PureDarwin coordinates scans and associations across its Wi-Fi clients
      * with a single join marker. Avoid retuning while another client joins. */
     struct stat marker;
