@@ -6,6 +6,8 @@
 #include "TKPBluetooth.h"
 #include "TKPDesktop.h"
 #include "TKPDisplay.h"
+#include "TKPMonitors.h"
+#include "TKPScenes.h"
 #include "TKPInput.h"
 #include "TKPLoader.h"
 #include "TKPLocation.h"
@@ -38,6 +40,25 @@ BEGINS_WITH_SIZE(TKPWindowConfig);
 BEGINS_WITH_SIZE(TKPDisplayInfo);
 BEGINS_WITH_SIZE(TKPInterface);
 BEGINS_WITH_SIZE(TKPDisplayInterface);
+BEGINS_WITH_SIZE(TKPMonitorMode);
+BEGINS_WITH_SIZE(TKPMonitorInfo);
+BEGINS_WITH_SIZE(TKPMonitorSnapshot);
+BEGINS_WITH_SIZE(TKPMonitorConfiguration);
+BEGINS_WITH_SIZE(TKPMonitorRequest);
+BEGINS_WITH_SIZE(TKPMonitorReply);
+BEGINS_WITH_SIZE(TKPMonitorsInterface);
+BEGINS_WITH_SIZE(TKPSceneConfiguration);
+BEGINS_WITH_SIZE(TKPSceneInfo);
+BEGINS_WITH_SIZE(TKPSceneHandler);
+BEGINS_WITH_SIZE(TKPScenesInterface);
+BEGINS_WITH_SIZE(TKPSceneWindowConfiguration);
+BEGINS_WITH_SIZE(TKPWindowInfo);
+BEGINS_WITH_SIZE(TKPNativeSurface);
+BEGINS_WITH_SIZE(TKPWindowingHandler);
+_Static_assert(sizeof(TKPMonitorID) == 8 && sizeof(TKPSceneID) == 8 && sizeof(TKPWindowID) == 8, "stable IDs are 64-bit");
+_Static_assert(sizeof(TKPMonitorCapabilities) == 4 && sizeof(TKPSceneCapabilities) == 4 && sizeof(TKPWindowCapabilities) == 4, "capabilities are 32-bit");
+_Static_assert(offsetof(TKPDisplayInterface, linkCreateForMonitor) == 8 + 7 * sizeof(void *), "original display prefix");
+_Static_assert(offsetof(TKPWindowingInterface, startSceneWindows) == 8 + 18 * sizeof(void *), "original windowing prefix");
 BEGINS_WITH_SIZE(TKPPixelBuffer);
 BEGINS_WITH_SIZE(TKPStorageInterface);
 BEGINS_WITH_SIZE(TKPBluetoothHandler);
@@ -101,6 +122,8 @@ VERSION_SECOND(TKPInterface);
 VERSION_SECOND(TKPFilesInterface);
 VERSION_SECOND(TKPMediaLibraryInterface);
 VERSION_SECOND(TKPDisplayInterface);
+VERSION_SECOND(TKPMonitorsInterface);
+VERSION_SECOND(TKPScenesInterface);
 VERSION_SECOND(TKPStorageInterface);
 VERSION_SECOND(TKPBluetoothInterface);
 VERSION_SECOND(TKPLogInterface);
