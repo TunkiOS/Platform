@@ -138,6 +138,8 @@ typedef struct TKPFileRequest {
     /** List/Grants pagination. Null starts a query; zero limit requests provider default. */
     const char *cursor;
     uint32_t limit;
+    /** Delete a directory tree when true. Otherwise deletion requires an empty directory. */
+    bool recursive;
 } TKPFileRequest;
 
 typedef struct TKPFileReply {
@@ -168,6 +170,7 @@ typedef struct TKPFilesInterface {
     TKPFileCapabilities (*capabilities)(void);
     /** Copies the request, strings and arrays before returning. */
     TKPStatus (*pick)(uint64_t request, const TKPFilePickerRequest *configuration, TKPFileCompletion callback, void *context);
+    /** Source and destination references are revalidated against their current grants. */
     TKPStatus (*perform)(uint64_t request, const TKPFileRequest *operation, TKPFileCompletion callback, void *context);
     /** Opens a reference only while its grant authorizes the requested item and mode. */
     TKPStatus (*openReference)(const TKPFileReference *reference, TKPFileMode mode, TKPFileDescriptor *file);
