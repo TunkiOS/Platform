@@ -174,8 +174,10 @@ extension GrantStore {
         var info = stat()
         guard fstatat(directory.fd, leaf, &info, AT_SYMLINK_NOFOLLOW) == 0 else { throw failureFromErrno() }
         guard isRegular(info) || isDirectory(info) else { throw AccessFailure(.unsupported) }
+        guard !grant.directory || String(info.st_dev) == grant.device else { throw AccessFailure(.denied) }
         if isDirectory(info) && recursive {
             let target = try Descriptor(openat(directory.fd, leaf, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW))
+            try verifyIdentity(target, expected: info)
             try deleteTree(target, work: work, device: info.st_dev)
         }
         guard unlinkat(directory.fd, leaf, isDirectory(info) ? AT_REMOVEDIR : 0) == 0 else { throw failureFromErrno() }
@@ -186,12 +188,18 @@ private func moveItem(from source: Descriptor, name oldName: String, to destinat
     var info = stat()
     guard fstatat(source.fd, oldName, &info, AT_SYMLINK_NOFOLLOW) == 0 else { throw failureFromErrno() }
     guard isRegular(info) || isDirectory(info) else { throw AccessFailure(.unsupported) }
+    guard info.st_dev == (try descriptorInfo(source.fd)).st_dev else { throw AccessFailure(.denied) }
     // Atomic no-replace rename, including directories. Never silently overwrite a destination.
     guard TKPFileRenameExclusive(source.fd, oldName, destination.fd, newName) == 0 else {
         if errno == EXDEV { throw AccessFailure(.unsupported) }
         throw failureFromErrno()
     }
 }
+private func verifyIdentity(_ descriptor: Descriptor, expected: stat) throws {
+    let current = try descriptorInfo(descriptor.fd)
+    guard current.st_dev == expected.st_dev, current.st_ino == expected.st_ino else { throw AccessFailure(.denied) }
+}
+
 private func copyTree(_ source: Descriptor, destination: Descriptor, device: dev_t, depth: Int, work: PendingWork) throws {
     guard depth < 128 else { throw AccessFailure(.unavailable) }
     for name in try directoryContents(source) {
@@ -201,12 +209,13 @@ private func copyTree(_ source: Descriptor, destination: Descriptor, device: dev
         guard info.st_dev == device else { throw AccessFailure(.denied) }
         if isDirectory(info) {
             let child = try Descriptor(openat(source.fd, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC))
+            try verifyIdentity(child, expected: info)
             guard mkdirat(destination.fd, name, mode_t(0o700)) == 0 else { throw failureFromErrno() }
             let target = try Descriptor(openat(destination.fd, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC))
             try copyTree(child, destination: target, device: device, depth: depth + 1, work: work)
         } else if isRegular(info) {
             let child = try Descriptor(openat(source.fd, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK))
-            guard isRegular(try descriptorInfo(child.fd)) else { throw AccessFailure(.unsupported) }
+            try verifyIdentity(child, expected: info)
             let target = try Descriptor(openat(destination.fd, name, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, mode_t(0o600)))
             try copyFile(child, destination: target, work: work)
         } else { throw AccessFailure(.unsupported) }
@@ -222,6 +231,7 @@ private func deleteTree(_ directory: Descriptor, work: PendingWork?, device: dev
         guard info.st_dev == device else { throw AccessFailure(.denied) }
         if isDirectory(info) {
             let child = try Descriptor(openat(directory.fd, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC))
+            try verifyIdentity(child, expected: info)
             try deleteTree(child, work: work, device: device, depth: depth + 1)
             guard unlinkat(directory.fd, name, AT_REMOVEDIR) == 0 else { throw failureFromErrno() }
         } else {
