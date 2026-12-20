@@ -161,7 +161,7 @@ static TKPSceneRef scene_allocate(TKPSceneRole role, TKPMonitorID preferred, con
 }
 
 static TKPStatus scene_system_initialize(void) {
-    if (default_scene) return kTKPStatusInvalid;
+    if (default_scene) return kTKPStatusSuccess;
     posix_monitor = ++next_identity;
     posix_mode = ++next_identity;
     posix_topology_revision = ++next_identity;
@@ -216,6 +216,7 @@ static void scene_system_shutdown(void) {
 }
 
 static TKPStatus scene_info(TKPSceneRef scene, TKPSceneInfo *out) {
+    if (!started) return kTKPStatusUnavailable;
     if (!out || out->size < sizeof *out || !scene_known(scene)) return kTKPStatusInvalid;
     size_t count = 0;
     for (TKPWindowRef window = windows; window; window = window->next)
@@ -232,6 +233,7 @@ static TKPStatus scene_info(TKPSceneRef scene, TKPSceneInfo *out) {
 }
 
 static TKPStatus scene_window_info(TKPWindowRef window, TKPWindowInfo *out) {
+    if (!started) return kTKPStatusUnavailable;
     if (!out || out->size < sizeof *out || !window_known(window)) return kTKPStatusInvalid;
     TKPWindowCapabilities capabilities = scene_window_capabilities;
     if (window->scene && window->scene->role == kTKPSceneRolePresentation) capabilities &= ~kTKPWindowCapabilityInput;
@@ -272,7 +274,7 @@ static void scene_stop(void) {
 }
 
 static TKPSceneCapabilities scene_get_capabilities(void) { return scene_capabilities; }
-static TKPSceneRef scene_default(void) { return default_scene; }
+static TKPSceneRef scene_default(void) { return started ? default_scene : NULL; }
 
 static bool scene_request_pending(uint64_t request) {
     for (scene_task *task = scene_tasks; task; task = task->next)
@@ -411,6 +413,7 @@ static TKPStatus scene_activate(uint64_t request, TKPSceneRef scene) {
 }
 
 static TKPStatus scene_enumerate(bool (*callback)(void *, TKPSceneRef, const TKPSceneInfo *), void *context) {
+    if (!started) return kTKPStatusUnavailable;
     if (!callback) return kTKPStatusInvalid;
     for (TKPSceneRef scene = scenes; scene; scene = scene->next) {
         TKPSceneInfo info = { .size = sizeof info };
@@ -420,6 +423,7 @@ static TKPStatus scene_enumerate(bool (*callback)(void *, TKPSceneRef, const TKP
 }
 
 static TKPStatus scene_enumerate_windows(TKPSceneRef scene, bool (*callback)(void *, TKPWindowRef), void *context) {
+    if (!started) return kTKPStatusUnavailable;
     if (!callback || !scene_known(scene)) return kTKPStatusInvalid;
     size_t count = 0;
     for (TKPWindowRef item = windows; item; item = item->next) if (item->scene == scene) count++;
