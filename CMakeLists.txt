@@ -372,6 +372,8 @@ if(TKP_BUILD_TESTS)
       add_test(NAME tkp_darwin_wifi_tests COMMAND tkp_darwin_wifi_tests)
     endif()
     if(TKP_DARWIN_BLUETOOTH)
+      # The Swift provider skips the C provider's framework discovery.
+      find_library(TKP_COREFOUNDATION CoreFoundation REQUIRED)
       add_executable(tkp_darwin_bluetooth_tests Tests/darwin_bluetooth_tests.c)
       target_compile_options(tkp_darwin_bluetooth_tests PRIVATE -fblocks)
       target_link_libraries(tkp_darwin_bluetooth_tests PRIVATE TKPHeaders Threads::Threads ${TKP_COREFOUNDATION})
