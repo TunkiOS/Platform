@@ -601,9 +601,26 @@ SDL supplies each window's native SDL_Window handle and independent software
 pixel presentation. Display links use estimated timing from the monitor's
 reported refresh rate. Window-local mode preferences select an SDL fullscreen
 mode and the monitor snapshot reports the mode actually applied. System-wide
-configuration remains a separate capability, requiring an authorized native
-configuration provider. SDL omits fields such as mirroring and connector type
+configuration is a separate capability. Linux and ChromeOS guest X11
+sessions can enable the native RandR provider with the SwiftPM `XRandR`
+trait or CMake `TKP_XRANDR=ON`. It enumerates connected outputs including
+disabled outputs, validates CRTC and mode assignments and supports live
+mode, position, rotation, primary, enable and hardware clone changes
+where supported by the X server. Temporary configurations return a token
+and roll back on timeout, explicit rollback or PAL shutdown if the applied
+topology still matches. Confirmation retains the current X session layout.
+RandR alone has no persistent desktop settings service. Nontrivial existing
+CRTC transforms and panning require additional compositor integration. SDL omits fields such as mirroring and connector type
 when these cannot be determined from its public API.
+
+On Wayland compositors that advertise `zwlr_output_manager_v1`, enable
+the `WaylandOutputManagement` SwiftPM trait or `TKP_WLR=ON` in CMake.
+The same native protocol serves SDL and the direct PureDarwin Wayland
+provider. It exposes connected and disabled heads, modes, positions,
+fractional scales and transformations. Validation uses the compositor's
+test request. Temporary apply, confirmation and rollback preserve the
+compositor session configuration. The protocol has no primary-output,
+explicit mirroring or persistent configuration request.
 
 The direct Wayland provider for PureDarwin uses its own wl_display, wl_output,
 xdg-shell and xdg-output objects, with wl_surface render handles and wl_shm
