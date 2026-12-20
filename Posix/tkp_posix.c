@@ -634,7 +634,11 @@ static TKPStatus posix_window_create(const TKPWindowConfig *config, TKPWindowRef
     window->title = copy_string(config->title ? config->title : "");
     if (!window->title) { free(window); return kTKPStatusNoMemory; }
 #ifndef TKP_SDL
-    if (!default_scene) { free(window->title); free(window); return kTKPStatusUnavailable; }
+    /* Legacy headless window creation has always been possible before an
+     * event-loop host is initialized, including after another host shuts
+     * down. Keep that behavior while the new scene API requires a session. */
+    TKPStatus scene_status = scene_system_initialize();
+    if (scene_status != kTKPStatusSuccess) { free(window->title); free(window); return scene_status; }
     window->identifier = ++next_identity;
     window->scene = default_scene;
     window->actual_monitor = posix_monitor;
