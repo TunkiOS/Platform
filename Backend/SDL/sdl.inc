@@ -259,6 +259,9 @@ static TKPStatus sdl_initialize(const TKPHost *given) {
 #ifdef TKP_WLR
         wlr_shutdown();
 #endif
+#ifdef TKP_SERVICE_MONITORS
+        service_monitor_shutdown();
+#endif
         SDL_QuitSubSystem(SDL_INIT_VIDEO);
     }
     else audio_initialized = SDL_InitSubSystem(SDL_INIT_AUDIO);
@@ -281,6 +284,9 @@ static void sdl_shutdown(void) {
 #endif
 #ifdef TKP_WLR
     wlr_shutdown();
+#endif
+#ifdef TKP_SERVICE_MONITORS
+    service_monitor_shutdown();
 #endif
     posix_shutdown();
     SDL_QuitSubSystem(SDL_INIT_VIDEO);
@@ -313,6 +319,9 @@ static size_t sdl_pump(double timeout) {
 #ifdef TKP_WLR
         if (wlr_display && !wlr_dispatch(now_seconds())) wlr_disconnect();
         if (wlr_dirty) wlr_publish();
+#endif
+#ifdef TKP_SERVICE_MONITORS
+        service_monitor_poll();
 #endif
         size_t delivered = sdl_events();
         double remaining = timeout < 0 ? sdl_poll_interval : end - now_seconds();
