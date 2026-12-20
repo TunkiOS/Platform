@@ -440,17 +440,16 @@ window creation, storage, PCM output and an AAC codec/muxer/extractor roundtrip.
 
 ## File and media library contracts
 
-Request `kTKPFilesVersion` for the original URL and descriptor interface.
-Request `kTKPFilesGrantsVersion` for the extended table, and inspect the
-returned table's version and size before calling its new members. The media
-library has its own optional extension, `kTKPMediaLibraryExtension`.
+Request `kTKPFilesVersion` for the file interface and inspect the returned
+table's size and optional members before using grants and operations. The
+media library has its own optional extension, `kTKPMediaLibraryExtension`.
 
 Start a session with an application identity and its private storage path.
 The provider returns opaque grants and item references. Retain an eligible
 grant to reopen files across sessions. A catalog identifier identifies an
 asset within an application catalog. Opening an asset or a reference checks
 current access and returns an owned descriptor with its byte range. A path,
-URL or identifier alone does not convey authorization to a version 2 caller.
+URL or identifier alone does not convey authorization to a grant-aware caller.
 An absent member or capability signals optional functionality.
 
 Requests have caller-chosen IDs unique among outstanding requests in one
@@ -464,6 +463,13 @@ Queries use opaque pagination cursors and report a stale result if the
 catalog or access scope changed. An access failure must not expose cached
 asset information. Provider and item capability flags describe the supported
 operations; permissions and consent are evaluated when each operation runs.
+
+The shared filesystem provider enables `FileAccess` and the SQLite-backed
+catalog enables `MediaLibrary` (which includes `FileAccess`). `MediaJPEG`
+adds the PureSwift JPEG thumbnail decoder for bounded image previews. The
+SQLite and JPEG engines are included through automatic library products.
+Build the shared catalog smoke test with
+`swift run --traits MediaLibrary tkp-file-catalog-tests`.
 
 ## The C contract's rules
 
