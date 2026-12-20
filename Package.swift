@@ -46,16 +46,16 @@ let package = Package(
         .trait(name: "SDL", description: "Shared native windows, display, audio and input via SDL3"),
         .trait(name: "DBus", description: "Linux-derived platform services via Swift DBus", enabledTraits: ["LinuxCore"]),
         .trait(name: "Android", description: "Android application PAL", enabledTraits: ["AndroidCore", "AndroidWiFi", "AndroidBluetooth", "AndroidMedia", "AndroidServices", "AndroidLibrary"]),
-        .trait(name: "AndroidCore", description: "Android Activity and SDL3 integration", enabledTraits: ["SDL"]),
+        .trait(name: "AndroidCore", description: "Native Android Activity, display, window and input integration"),
         .trait(name: "AndroidWiFi", description: "Android Wi-Fi via SwiftJava", enabledTraits: ["AndroidCore"]),
         .trait(name: "AndroidBluetooth", description: "Android Bluetooth via SwiftJava", enabledTraits: ["AndroidCore"]),
         .trait(name: "AndroidMedia", description: "Android NDK audio and media", enabledTraits: ["AndroidCore"]),
         .trait(name: "AndroidFiles", description: "Android SAF document and URI grants", enabledTraits: ["AndroidServices"]),
         .trait(name: "AndroidLibrary", description: "Android MediaStore and Photo Picker catalog", enabledTraits: ["AndroidFiles"]),
         .trait(name: "AndroidServices", description: "Android system services", enabledTraits: ["AndroidCore"]),
-        .trait(name: "Darwin", description: "Darwin desktop backend", enabledTraits: ["DarwinSDL", "DarwinWiFi", "DarwinBluetooth", "DarwinDesktop", "DarwinSecrets", "MediaLibrary"]),
+        .trait(name: "Darwin", description: "Darwin desktop backend", enabledTraits: ["DarwinCore", "DarwinWiFi", "DarwinBluetooth", "DarwinDesktop", "DarwinSecrets", "MediaLibrary"]),
+        .trait(name: "DarwinWayland", description: "Direct Wayland client for the PureDarwin desktop", enabledTraits: ["DarwinCore"]),
         .trait(name: "DarwinCore", description: "Darwin POSIX loop and storage"),
-        .trait(name: "DarwinSDL", description: "Darwin windowing, audio and input via SDL3", enabledTraits: ["DarwinCore", "SDL"]),
         .trait(name: "DarwinWiFi", description: "PureDarwin IO80211Family Wi-Fi", enabledTraits: ["DarwinCore"]),
         .trait(name: "DarwinBluetooth", description: "PureDarwin Bluetooth daemon XPC discovery", enabledTraits: ["DarwinCore"]),
         .trait(name: "DarwinDesktop", description: "Darwin appearance and power services", enabledTraits: ["DarwinCore"]),
@@ -99,6 +99,18 @@ let package = Package(
             cSettings: [.define("TKP_SDL", .when(traits: ["SDL"]))],
             linkerSettings: [.linkedLibrary("dl", .when(platforms: [.linux, .android]))]
         ),
+        .systemLibrary(name: "CWayland", path: "Backend/CWayland", pkgConfig: "wayland-client",
+                       providers: [.apt(["libwayland-dev"])]),
+        .systemLibrary(name: "CXKBCommon", path: "Backend/CXKBCommon", pkgConfig: "xkbcommon",
+                       providers: [.apt(["libxkbcommon-dev"]), .brew(["libxkbcommon"])]),
+        .target(
+            name: "TKPPosixBackendCore",
+            dependencies: ["CTKP", .target(name: "CWayland", condition: .when(traits: ["DarwinWayland"])),
+                           .target(name: "CXKBCommon", condition: .when(traits: ["DarwinWayland"]))],
+            path: "Backend/PosixCore",
+            cSettings: [.define("TKP_WAYLAND", .when(traits: ["DarwinWayland"]))],
+            linkerSettings: [.linkedLibrary("m", .when(platforms: [.linux], traits: ["DarwinWayland"]))]
+        ),
         .target(
             name: "TunkiPlatformSDL",
             dependencies: ["CTKP", "TKPBackendCore"],
@@ -135,7 +147,7 @@ let package = Package(
         ),
         .target(
             name: "TKPFileCatalog",
-            dependencies: ["CTKP", .target(name: "TKPFileMedia", condition: .when(traits: ["MediaLibrary"])), .target(name: "TKPFileOS", condition: .when(traits: ["FileAccess"])), .target(name: "CSDL3", condition: .when(traits: ["SDL"])), .product(name: "SQLite", package: "SQLite", condition: .when(traits: ["FileAccess"])), .product(name: "JPEG", package: "swift-jpeg", condition: .when(traits: ["MediaJPEG"]))],
+            dependencies: ["CTKP", .target(name: "TKPFileMedia", condition: .when(traits: ["MediaLibrary"])), .target(name: "TKPFileOS", condition: .when(traits: ["FileAccess"])), .target(name: "CSDL3", condition: .when(platforms: [.linux], traits: ["SDL"])), .product(name: "SQLite", package: "SQLite", condition: .when(traits: ["FileAccess"])), .product(name: "JPEG", package: "swift-jpeg", condition: .when(traits: ["MediaJPEG"]))],
             path: "Backend/FileCatalog"
         ),
         .target(
@@ -155,7 +167,7 @@ let package = Package(
         ),
         .target(
             name: "TKPAndroidCore",
-            dependencies: ["CTKP", "TKPBackendCore", .target(name: "CSDL3", condition: .when(platforms: [.android], traits: ["AndroidCore"]))],
+            dependencies: ["CTKP", "TKPBackendCore"],
             path: "Android/Core",
             cSettings: [
                 .define("TKP_ANDROID_CORE", .when(platforms: [.android], traits: ["AndroidCore"])),
@@ -165,6 +177,7 @@ let package = Package(
             linkerSettings: [
                 .linkedLibrary("log", .when(platforms: [.android], traits: ["AndroidCore"])),
                 .linkedLibrary("android", .when(platforms: [.android], traits: ["AndroidCore"])),
+                .linkedLibrary("dl", .when(platforms: [.android], traits: ["AndroidCore"])),
                 .linkedLibrary("aaudio", .when(platforms: [.android], traits: ["AndroidMedia"])),
                 .linkedLibrary("mediandk", .when(platforms: [.android], traits: ["AndroidMedia"])),
             ]
@@ -181,7 +194,7 @@ let package = Package(
         ),
         .target(
             name: "TunkiPlatformDarwin",
-            dependencies: ["CTKP", "TKPBackendCore", .target(name: "TKPFileCatalog", condition: .when(platforms: [.macOS], traits: ["FileAccess"]))],
+            dependencies: ["CTKP", "TKPPosixBackendCore", .target(name: "TKPFileCatalog", condition: .when(platforms: [.macOS], traits: ["FileAccess"]))],
             path: "Darwin",
             cSettings: [
                 .headerSearchPath("../include"),
@@ -221,10 +234,14 @@ if androidBuild {
     // The Android provider is a C ABI library, so it needs neither the
     // consumer's Bluetooth package nor the Linux/Darwin providers. SwiftJava's
     // macro dependencies currently resolve a different SwiftSyntax release.
-    let keep: Set<String> = ["CTKP", "TunkiPlatformPOSIX", "CSDL3", "TKPBackendCore", "TunkiPlatformSDL", "TKPAndroidCore", "TunkiPlatformAndroid"]
+    let keep: Set<String> = ["CTKP", "TunkiPlatformPOSIX", "TKPBackendCore", "TKPAndroidCore", "TunkiPlatformAndroid"]
     package.targets.removeAll { !keep.contains($0.name) }
     package.products.removeAll { !keep.contains($0.name) }
     package.dependencies.removeAll()
+    if let core = package.targets.first(where: { $0.name == "TKPBackendCore" }) {
+        core.dependencies = ["CTKP"]
+        core.cSettings = []
+    }
     if let local = Context.environment["TKP_SWIFT_JAVA_PATH"] {
         package.dependencies.append(.package(name: "swift-java", path: local))
     } else {
