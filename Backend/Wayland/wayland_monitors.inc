@@ -3,6 +3,10 @@
 #include "xdg-shell-client.h"
 #include "xdg-output-client.h"
 #include <math.h>
+#ifdef TKP_WLR
+#define TKP_NATIVE_MONITOR_CONFIGURATION
+#include "../OutputManagement/wlr.inc"
+#endif
 
 typedef struct wayland_mode {
     uint32_t width, height, flags;
@@ -263,6 +267,18 @@ static void free_snapshot_entries(TKPMonitorInfo *entries, size_t count) {
 }
 static TKPStatus monitors_refresh(uint32_t removed, bool *changed) {
     (void)removed;
+#ifdef TKP_WLR
+    if (wayland_display) (void)wlr_connect();
+    bool wlr_changed = wlr_dirty;
+    wlr_dirty = false;
+    if (wlr_changed) outputs_dirty = true;
+    if (wlr_ready) {
+        for (wayland_output *o = outputs; o; o = o->next) {
+            wlr_head *head = wlr_find_name(o->name);
+            if (head) o->id = head->id;
+        }
+    }
+#endif
     if (!outputs_dirty && posix_topology_revision) {
         *changed = false;
         return kTKPStatusSuccess;
@@ -372,6 +388,9 @@ static TKPStatus monitors_refresh(uint32_t removed, bool *changed) {
                              .modeCount = 1};
     }
     bool different = count != wayland_monitor_count || !posix_topology_revision;
+#ifdef TKP_WLR
+    different |= wlr_changed;
+#endif
     for (size_t i = 0; i < count && !different; i++) {
         const TKPMonitorInfo *a = &wayland_snapshot_monitors[i], *b = &entries[i];
         different = a->identifier != b->identifier || a->fields != b->fields || a->capabilities != b->capabilities ||
@@ -391,6 +410,12 @@ static TKPStatus monitors_refresh(uint32_t removed, bool *changed) {
         *changed = false;
         return kTKPStatusSuccess;
     }
+#ifdef TKP_WLR
+    if (wlr_ready && !wlr_changed) {
+        wlr_reissue_modes();
+        if (!wlr_update_snapshot()) wlr_ready = false;
+    }
+#endif
     free_snapshot_entries(wayland_snapshot_monitors, wayland_monitor_count);
     wayland_snapshot_monitors = entries;
     wayland_monitor_count = count;
@@ -407,9 +432,24 @@ static TKPMonitorInfo *monitor_find(TKPMonitorID id) {
     return NULL;
 }
 static bool monitor_known(TKPMonitorID id) {
+#ifdef TKP_WLR
+    if (wlr_ready) return wlr_info(id) != NULL;
+#endif
     return monitor_find(id) != NULL;
 }
+#ifdef TKP_WLR
+static bool monitor_available(TKPMonitorID id) {
+    if (wlr_ready) {
+        TKPMonitorInfo *info = wlr_info(id);
+        return info && info->enabled;
+    }
+    return monitor_known(id);
+}
+#endif
 static bool monitor_mode_known(TKPMonitorID id, TKPMonitorModeID mode) {
+#ifdef TKP_WLR
+    if (wlr_ready) return wlr_find_mode(wlr_find_head(id), mode) != NULL;
+#endif
     TKPMonitorInfo *m = monitor_find(id);
     if (!m)
         return false;
@@ -436,15 +476,22 @@ static TKPStatus monitor_copy_snapshot(const TKPMonitorSnapshot **out) {
     TKPMonitorSnapshot *s = calloc(1, sizeof *s);
     if (!s)
         return kTKPStatusNoMemory;
-    TKPMonitorInfo *entries = calloc(wayland_monitor_count, sizeof *entries);
-    if (wayland_monitor_count && !entries) {
+    size_t count = wayland_monitor_count;
+#ifdef TKP_WLR
+    if (wlr_ready) count = wlr_snapshot_count;
+#endif
+    TKPMonitorInfo *entries = calloc(count, sizeof *entries);
+    if (count && !entries) {
         free(s);
         return kTKPStatusNoMemory;
     }
     *s = (TKPMonitorSnapshot){
-        .size = sizeof *s, .revision = posix_topology_revision, .monitors = entries, .count = wayland_monitor_count};
-    for (size_t i = 0; i < wayland_monitor_count; i++) {
-        TKPMonitorInfo *source = &wayland_snapshot_monitors[i];
+        .size = sizeof *s, .revision = posix_topology_revision, .monitors = entries, .count = count};
+    for (size_t i = 0; i < count; i++) {
+        TKPMonitorInfo *source = i < wayland_monitor_count ? &wayland_snapshot_monitors[i] : NULL;
+#ifdef TKP_WLR
+        if (wlr_ready) source = &wlr_snapshot_entries[i];
+#endif
         entries[i] = *source;
         entries[i].name = source->name ? copy_string(source->name) : NULL;
         entries[i].modes = NULL;
