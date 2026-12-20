@@ -101,7 +101,18 @@ static os_log_type_t os_type(TKPLogType type) {
 }
 
 static bool backend_enabled(TKPLogRef log, TKPLogType type) {
-    return os_log_type_enabled(log && log->native ? log->native : OS_LOG_DEFAULT, os_type(type));
+    os_log_t native = log && log->native ? log->native : OS_LOG_DEFAULT;
+#if defined(os_log_info_enabled)
+    /* Modern SDKs implement the legacy level helpers using this API. */
+    return os_log_type_enabled(native, os_type(type));
+#else
+    /* Older Darwin SDKs expose separate info and debug enablement functions. */
+    switch (type) {
+    case kTKPLogTypeInfo: return os_log_info_enabled(native);
+    case kTKPLogTypeDebug: return os_log_debug_enabled(native);
+    default: return true;
+    }
+#endif
 }
 
 static void backend_write(TKPLogRef log, TKPLogType type, const char *message) {
