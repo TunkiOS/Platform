@@ -61,14 +61,14 @@ public final class PALHost {
         try { signal(); } catch (UnsatisfiedLinkError ignored) { /* the PAL has not loaded yet */ }
     }
     public static String nextEvent() { String event = events.poll(); return event == null ? "" : event; }
-    static void background(boolean value) { emit("background", "value", value ? 1 : 0); if (!value) emit("desktop.appearance"); }
+    static void background(boolean value) { emit("background", "value", value ? 1 : 0); if (!value) { emit("desktop.appearance"); AndroidFileMedia.foreground(); } }
     static void receiveIntent(Intent intent) {
         if (intent == null) return;
         DeviceServices.receiveIntent(intent);
         if (intent.getData() != null) emit("openURL", "url", intent.getData().toString());
     }
     static boolean activityResult(int code, int result, Intent data) {
-        return AndroidWiFi.activityResult(code, result, data) || DeviceServices.activityResult(code, result, data);
+        return AndroidFileMedia.activityResult(code, result, data) || AndroidWiFi.activityResult(code, result, data) || DeviceServices.activityResult(code, result, data);
     }
     public static String command(String request) {
         try {
@@ -82,7 +82,7 @@ public final class PALHost {
                     if (data.optBoolean("wifi")) AndroidWiFi.initialize();
                     return result(SUCCESS, "storage", storage.getAbsolutePath()).toString();
                 case "shutdown":
-                    AndroidWiFi.shutdown(); AndroidBluetooth.shutdown(); DeviceServices.shutdown(); events.clear(); return result(SUCCESS).toString();
+                    AndroidWiFi.shutdown(); AndroidBluetooth.shutdown(); DeviceServices.shutdown(); AndroidFileMedia.shutdown(); events.clear(); return result(SUCCESS).toString();
                 case "permissionStatus": return result(SUCCESS, "state", permissionStatus(data.getInt("permission"))).toString();
                 case "permissionRequest":
                     int permission = data.getInt("permission");
@@ -92,6 +92,7 @@ public final class PALHost {
                 default:
                     if (op.startsWith("wifi.")) return AndroidWiFi.command(op, data).toString();
                     if (op.startsWith("bt.")) return AndroidBluetooth.command(op, data).toString();
+                    if (op.startsWith("files.") || op.startsWith("library.")) return AndroidFileMedia.command(op, data).toString();
                     return DeviceServices.command(op, data).toString();
             }
         } catch (SecurityException error) { return result(UNAVAILABLE).toString(); }
@@ -135,6 +136,7 @@ public final class PALHost {
         activity.requestPermissions(names, PERMISSION_CODE);
     }
     static void permissionResult(int code) {
+        if (AndroidFileMedia.permissionResult(code)) return;
         if (code != PERMISSION_CODE || pendingPermission == null) return;
         int type = pendingPermission; pendingPermission = null;
         emit("permission", "permission", type, "state", permissionStatus(type)); askNext();

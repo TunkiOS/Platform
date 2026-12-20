@@ -45,11 +45,13 @@ let package = Package(
         .trait(name: "LinuxCore", description: "Linux headless core and POSIX services"),
         .trait(name: "SDL", description: "Shared native windows, display, audio and input via SDL3"),
         .trait(name: "DBus", description: "Linux-derived platform services via Swift DBus", enabledTraits: ["LinuxCore"]),
-        .trait(name: "Android", description: "Android application PAL", enabledTraits: ["AndroidCore", "AndroidWiFi", "AndroidBluetooth", "AndroidMedia", "AndroidServices"]),
+        .trait(name: "Android", description: "Android application PAL", enabledTraits: ["AndroidCore", "AndroidWiFi", "AndroidBluetooth", "AndroidMedia", "AndroidServices", "AndroidLibrary"]),
         .trait(name: "AndroidCore", description: "Android Activity and SDL3 integration", enabledTraits: ["SDL"]),
         .trait(name: "AndroidWiFi", description: "Android Wi-Fi via SwiftJava", enabledTraits: ["AndroidCore"]),
         .trait(name: "AndroidBluetooth", description: "Android Bluetooth via SwiftJava", enabledTraits: ["AndroidCore"]),
         .trait(name: "AndroidMedia", description: "Android NDK audio and media", enabledTraits: ["AndroidCore"]),
+        .trait(name: "AndroidFiles", description: "Android SAF document and URI grants", enabledTraits: ["AndroidServices"]),
+        .trait(name: "AndroidLibrary", description: "Android MediaStore and Photo Picker catalog", enabledTraits: ["AndroidFiles"]),
         .trait(name: "AndroidServices", description: "Android system services", enabledTraits: ["AndroidCore"]),
         .trait(name: "Darwin", description: "Darwin desktop backend", enabledTraits: ["DarwinSDL", "DarwinWiFi", "DarwinBluetooth", "DarwinDesktop", "DarwinSecrets", "MediaLibrary"]),
         .trait(name: "DarwinCore", description: "Darwin POSIX loop and storage"),
@@ -231,7 +233,7 @@ if androidBuild {
     if let local = Context.environment["TKP_ANDROID_NATIVE_PATH"] {
         package.dependencies.append(.package(name: "swift-android-native", path: local))
     } else {
-        package.dependencies.append(.package(url: "https://github.com/swift-android-sdk/swift-android-native.git", from: "2.1.0"))
+        package.dependencies.append(.package(url: "https://github.com/swift-android-sdk/swift-android-native.git", from: "2.1.2"))
     }
     if let target = package.targets.first(where: { $0.name == "TunkiPlatformAndroid" }) {
         target.dependencies.append(contentsOf: [
@@ -253,5 +255,12 @@ if let selected = Context.environment["TKP_CMAKE_PROVIDER"] {
     if let target = providers[selected], package.targets.contains(where: { $0.name == target }) {
         package.products.removeAll { $0.name == "TunkiPlatform" }
         package.products.append(.library(name: "TunkiPlatform", type: .dynamic, targets: [target]))
+        if selected == "Android", let map = Context.environment["TKP_ANDROID_EXPORT_MAP"],
+           let provider = package.targets.first(where: { $0.name == target }) {
+            // Apply the ELF export map to the Android target only, excluding host macros.
+            provider.linkerSettings = (provider.linkerSettings ?? []) + [
+                .unsafeFlags(["-Xlinker", "--version-script=" + map, "-Xlinker", "--undefined-version"], .when(platforms: [.android]))
+            ]
+        }
     }
 }

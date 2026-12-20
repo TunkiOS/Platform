@@ -88,6 +88,9 @@ private let filesTable: UnsafePointer<TKPFilesInterface> = {
     }
     value.retainAccess = { url, mode in guard let url = text(url) else { return .invalid }; return issue("file.retain", ["url":url,"mode":mode.rawValue]) }
     value.releaseAccess = { url, mode in if let url = text(url) { _ = command("file.release", ["url":url,"mode":mode.rawValue]) } }
+    #if AndroidFiles
+    extendAndroidFiles(&value)
+    #endif
     return table(value)
 }()
 private let secretsTable: UnsafePointer<TKPSecretsInterface> = {
@@ -173,14 +176,24 @@ func systemExtension(_ name: String) -> UnsafeRawPointer? {
     case kTKPLocationExtension: return UnsafeRawPointer(locationTable)
     case kTKPDesktopExtension: return UnsafeRawPointer(desktopTable)
     case kTKPFilesExtension: return UnsafeRawPointer(filesTable)
+    #if AndroidLibrary
+    case kTKPMediaLibraryExtension: return UnsafeRawPointer(androidMediaLibraryTable)
+    #endif
     case kTKPSecretsExtension: return UnsafeRawPointer(secretsTable)
     case kTKPAccessibilityExtension: return UnsafeRawPointer(accessibilityTable)
     case kTKPMIDIExtension: return UnsafeRawPointer(midiTable)
     default: return nil
     }
 }
-func resetSystemHandlers() { desktop = TKPDesktopHandler(); location = TKPLocationHandler(); input = TKPInputHandler(); accessibility = TKPAccessibilityHandler(); midi = TKPMIDIHandler(); accessibilityWindow = nil }
+func resetSystemHandlers() {
+    #if AndroidFiles
+    resetAndroidFileMedia()
+    #endif
+    desktop = TKPDesktopHandler(); location = TKPLocationHandler(); input = TKPInputHandler(); accessibility = TKPAccessibilityHandler(); midi = TKPMIDIHandler(); accessibilityWindow = nil }
 func dispatchSystem(_ event: Fields) {
+    #if AndroidFiles
+    if dispatchAndroidFileMedia(event) { return }
+    #endif
     switch string(event,"event") {
     case "location.fix":
         var value = TKPLocationFix(size:UInt32(MemoryLayout<TKPLocationFix>.size),latitude:decimal(event,"latitude"),longitude:decimal(event,"longitude"),altitude:decimal(event,"altitude"),accuracy:decimal(event,"accuracy"),speed:decimal(event,"speed"),course:decimal(event,"course"),timestamp:decimal(event,"timestamp"))

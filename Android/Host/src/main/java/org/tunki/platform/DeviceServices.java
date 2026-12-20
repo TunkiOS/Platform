@@ -116,7 +116,7 @@ final class DeviceServices {
             if (!mime.isEmpty()) intent.putExtra(Intent.EXTRA_MIME_TYPES, mime.toArray(new String[0]));
         }
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-        int code = nextDialog.getAndIncrement() & 0x7fff; String request = data.getString("request"); if (dialogs.putIfAbsent(code, request) != null) return PALHost.result(PALHost.UNAVAILABLE);
+        int code = nextDialog.getAndIncrement() & 0x3fff; String request = data.getString("request"); if (dialogs.putIfAbsent(code, request) != null) return PALHost.result(PALHost.UNAVAILABLE);
         activity.runOnUiThread(() -> { try { activity.startActivityForResult(intent, code); } catch (ActivityNotFoundException failure) { dialogs.remove(code); PALHost.emit("desktop.dialog", "request", request, "status", PALHost.UNAVAILABLE, "paths", new JSONArray()); } });
         return PALHost.result(PALHost.SUCCESS);
     }
@@ -129,7 +129,7 @@ final class DeviceServices {
         }
         PALHost.emit("desktop.dialog", "request", request, "status", PALHost.SUCCESS, "paths", paths); return true;
     }
-    private static JSONObject fileOpen(JSONObject data) throws Exception {
+    static JSONObject fileOpen(JSONObject data) throws Exception {
         Uri uri = Uri.parse(data.getString("url")); int mode = data.getInt("mode");
         if (!"content".equals(uri.getScheme()) && !"file".equals(uri.getScheme())) return PALHost.result(PALHost.INVALID);
         if (mode < 0 || mode > 2) return PALHost.result(PALHost.INVALID);
