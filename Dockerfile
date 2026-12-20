@@ -6,7 +6,7 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends \
         ca-certificates git clang cmake ninja-build pkgconf libsdl3-dev dbus-daemon python3-dbus-next \
         libpng-dev libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libtagc0-dev \
-        xvfb x11-xserver-utils xserver-xorg-core xserver-xorg-video-dummy weston \
+        xvfb x11-xserver-utils xserver-xorg-core xserver-xorg-video-dummy weston libwayland-dev libxkbcommon-dev \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /src

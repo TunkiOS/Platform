@@ -19,6 +19,7 @@ import org.json.JSONObject;
 import java.io.File;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.concurrent.ConcurrentLinkedQueue;
 
 /** Narrow framework bridge used through SwiftJava. The concurrent event queue
@@ -35,8 +36,21 @@ public final class PALHost {
     private static native void signal();
     private PALHost() {}
 
-    static void attach(Activity host) { activity = host; context = host.getApplicationContext(); }
-    static void detach(Activity host) { if (activity == host) activity = null; }
+    private static final LinkedHashSet<Activity> hosts = new LinkedHashSet<>();
+    private static final LinkedHashSet<Activity> resumed = new LinkedHashSet<>();
+    private static Activity focused;
+    private static void selectActivity() {
+        if (focused != null && hosts.contains(focused) && !focused.isFinishing()) { activity = focused; return; }
+        Activity selected = null;
+        for (Activity host : resumed) if (!host.isFinishing()) selected = host;
+        if (selected == null) for (Activity host : hosts) if (!host.isFinishing()) selected = host;
+        activity = selected;
+    }
+    static void attach(Activity host) { context = host.getApplicationContext(); hosts.add(host); selectActivity(); }
+    static void detach(Activity host) { hosts.remove(host); resumed.remove(host); if (focused == host) focused = null; selectActivity(); }
+    static void resume(Activity host) { resumed.remove(host); resumed.add(host); selectActivity(); }
+    static void pause(Activity host) { resumed.remove(host); if (focused == host) focused = null; selectActivity(); }
+    static void focus(Activity host, boolean value) { if (value) focused = host; else if (focused == host) focused = null; selectActivity(); }
     public static Context applicationContext() { return context; }
     public static WifiManager wifiManager() { return context == null ? null : context.getSystemService(WifiManager.class); }
     public static BluetoothAdapter bluetoothAdapter() {

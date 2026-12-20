@@ -24,6 +24,14 @@ static void configure_interface(void) {
     sdl_interface.extension = sdl_extension;
     configure_sdl(&sdl_interface);
 }
+#elif defined(TKP_WAYLAND)
+#include "../Wayland/wayland.inc"
+static TKPInterface wayland_interface;
+static pthread_once_t interface_once = PTHREAD_ONCE_INIT;
+static void configure_interface(void) {
+    wayland_interface = posix_interface;
+    configure_wayland(&wayland_interface);
+}
 #endif
 
 const TKPInterface *TKPBackendGetInterface(uint32_t version) {
@@ -31,6 +39,9 @@ const TKPInterface *TKPBackendGetInterface(uint32_t version) {
 #ifdef TKP_SDL
     pthread_once(&interface_once, configure_interface);
     return &sdl_interface;
+#elif defined(TKP_WAYLAND)
+    pthread_once(&interface_once, configure_interface);
+    return &wayland_interface;
 #else
     return &posix_interface;
 #endif

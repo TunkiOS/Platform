@@ -19,10 +19,7 @@ esac
 if [ "$provider" = Android ]; then
     export TKP_ANDROID_EXPORT_MAP="$root/cmake/TunkiPlatform.exports"
     : "${ANDROID_NDK_HOME:?Set ANDROID_NDK_HOME to the target Android NDK}"
-    : "${SDL_PREFIX:?Set SDL_PREFIX to the target Android SDL3 installation}"
     export TKP_ANDROID=1 ANDROID_NDK_ROOT="$ANDROID_NDK_HOME" ANDROID_SDK_VERSION=31 ANDROID_NDK_VERSION="${ANDROID_NDK_VERSION:-30}"
-    export PKG_CONFIG_PATH="$SDL_PREFIX/lib/pkgconfig" PKG_CONFIG_LIBDIR="$SDL_PREFIX/lib/pkgconfig"
-    args+=(-Xcc -I"$SDL_PREFIX/include" -Xlinker -L"$SDL_PREFIX/lib")
 fi
 "${SWIFT:-swift}" build "${args[@]}" --product TunkiPlatform "$@"
 bin=$("${SWIFT:-swift}" build "${args[@]}" --show-bin-path "$@")

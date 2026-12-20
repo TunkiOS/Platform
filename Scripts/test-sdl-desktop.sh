@@ -18,7 +18,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-cmake -S . -B "$work/build" -G Ninja -DTKP_PLATFORM=POSIX -DTKP_BUILD_SDL=ON
+cmake -S . -B "$work/build" -G Ninja -DTKP_PLATFORM=POSIX -DTKP_BUILD_SDL=ON -DTKP_BUILD_WAYLAND=ON
 cmake --build "$work/build"
 ctest --test-dir "$work/build" --output-on-failure
 test_binary="$work/build/tkp_sdl_scenes_tests"
@@ -89,3 +89,6 @@ for ((i=0; i<100; ++i)); do
 done
 test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
 SDL_VIDEODRIVER=wayland timeout 60 "$test_binary" "$library" --two
+
+# Exercise the direct Wayland backend used by PureDarwin on the same compositor.
+timeout 60 "$work/build/tkp_wayland_scenes_tests" "$work/build/libTunkiPlatformWayland.so" --two

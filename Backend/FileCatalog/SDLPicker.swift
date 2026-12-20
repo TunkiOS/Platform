@@ -1,4 +1,4 @@
-#if FileAccess && SDL
+#if os(Linux) && FileAccess && SDL
 import CTKP
 import CSDL3
 import Foundation

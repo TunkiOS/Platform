@@ -33,7 +33,14 @@
 #include <SDL3/SDL.h>
 #include <limits.h>
 #endif
-#if !defined(TKP_SDL) || defined(TKP_DESKTOP_SDL)
+#ifdef TKP_WAYLAND
+#include <wayland-client.h>
+#include <limits.h>
+#endif
+#if defined(TKP_DESKTOP_SDL) || defined(TKP_WAYLAND)
+#define TKP_NATIVE_DESKTOP
+#endif
+#if !defined(TKP_SDL) || defined(TKP_NATIVE_DESKTOP)
 #define TKP_SCENE_MODEL
 #endif
 
@@ -43,7 +50,7 @@ struct __TKPScene {
     TKPSceneRole role;
     TKPSceneState state;
     TKPMonitorID preferred, actual;
-#ifdef TKP_DESKTOP_SDL
+#ifdef TKP_NATIVE_DESKTOP
     TKPMonitorID presentation_target;
 #endif
     char *restoration;
@@ -58,6 +65,8 @@ struct __TKPWindow {
     void *native;
     uint32_t mouse_buttons;
     struct { uint64_t device, finger; bool active; } fingers[15];
+#elif defined(TKP_WAYLAND)
+    void *native;
 #endif
 #ifdef TKP_SCENE_MODEL
     TKPWindowID identifier;
@@ -65,7 +74,7 @@ struct __TKPWindow {
     TKPMonitorID preferred_monitor, actual_monitor;
     bool ready;
 #endif
-#ifdef TKP_DESKTOP_SDL
+#ifdef TKP_NATIVE_DESKTOP
     bool resizable, borderless, placement_retry;
     TKPRect anchor;
     TKPSurfaceState surface_state;
@@ -142,7 +151,7 @@ static struct __TKPScene *scenes, *default_scene;
 static uint64_t next_identity;
 static uint64_t scene_session;
 static TKPMonitorID posix_monitor;
-#ifndef TKP_DESKTOP_SDL
+#ifndef TKP_NATIVE_DESKTOP
 static TKPMonitorModeID posix_mode;
 #endif
 static uint64_t posix_topology_revision;
@@ -675,7 +684,7 @@ static TKPStatus posix_window_create(const TKPWindowConfig *config, TKPWindowRef
     window->identifier = ++next_identity;
     window->scene = default_scene;
     window->actual_monitor = posix_monitor;
-#ifndef TKP_DESKTOP_SDL
+#ifndef TKP_NATIVE_DESKTOP
     window->ready = true;
 #else
     window->actual_monitor = 0;
@@ -800,12 +809,12 @@ struct __TKPDisplayLink {
 #endif
 };
 
-#ifdef TKP_DESKTOP_SDL
+#ifdef TKP_NATIVE_DESKTOP
 static double monitor_frame_duration(TKPMonitorID monitor);
 #endif
 static void link_fire(void *context) {
     struct __TKPDisplayLink *link = context;
-#ifdef TKP_DESKTOP_SDL
+#ifdef TKP_NATIVE_DESKTOP
     if (!started || !monitor_known(link->monitor)) {
         posix_timer_cancel(link->timer);
         link->timer = NULL;
@@ -859,7 +868,7 @@ static void display_link_destroy(TKPDisplayLinkRef link) {
 }
 
 static double display_link_frame_duration(TKPDisplayLinkRef link) {
-#ifdef TKP_DESKTOP_SDL
+#ifdef TKP_NATIVE_DESKTOP
     if (started && link->session == scene_session && monitor_known(link->monitor))
         return monitor_frame_duration(link->monitor);
 #endif
@@ -889,7 +898,7 @@ static TKPDisplayTimingQuality display_link_timing_quality(TKPDisplayLinkRef lin
 static TKPStatus display_link_create_for_monitor(TKPMonitorID monitor, void (*callback)(void *, double, double), void *context, TKPDisplayLinkRef *out) {
     if (!monitor || !started || !monitor_known(monitor)) return kTKPStatusStale;
     TKPStatus status = display_link_create(0, callback, context, out);
-#ifdef TKP_DESKTOP_SDL
+#ifdef TKP_NATIVE_DESKTOP
     if (status == kTKPStatusSuccess) {
         (*out)->monitor = monitor;
         (*out)->duration = monitor_frame_duration(monitor);
@@ -1144,6 +1153,8 @@ static void windowing_accept_drag(TKPWindowRef window, TKPDragOperations operati
 
 #ifdef TKP_DESKTOP_SDL
 #include "../Backend/SDL/sdl_monitors.inc"
+#elif defined(TKP_WAYLAND)
+#include "../Backend/Wayland/wayland_monitors.inc"
 #endif
 #ifdef TKP_SCENE_MODEL
 #include "tkp_scenes.inc"

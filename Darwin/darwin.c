@@ -1,4 +1,4 @@
-/* Darwin composes its system services with the shared POSIX/SDL backend.
+/* Darwin composes its system services with the shared POSIX backend.
  * No Swift runtime is required by the native services. */
 #include "TKPDarwin.h"
 

@@ -102,7 +102,7 @@ those two extensions.
   producing `libTunkiPlatform.so` or `libTunkiPlatform.dylib`. Provider Swift
   and C targets are linked into that single shared product. Install the library
   and CMake package configuration with `cmake --install`. System libraries,
-  SDL3 and the Swift runtime remain platform dependencies. CTest runs the C tests.
+  SDL3 remains a dependency of SDL-enabled builds. The Swift runtime remains a platform dependency. CTest runs the C tests.
   `-DTKP_PLATFORM=POSIX` selects the portable C provider explicitly.
   `-DTKP_BUILD_SWIFT=ON` additionally builds the Swift client layer (Ninja
   generator), using an installed `Bluetooth` package that
@@ -128,8 +128,7 @@ target_link_libraries(my_app PRIVATE TunkiPlatform::Platform)
 `TunkiPlatform::Headers` provides the ABI headers, and `TunkiPlatform::Loader`
 provides the optional dynamic loader. For Android cross-compilation, configure
 with the NDK toolchain, API level 31 or newer, `ANDROID_ABI=arm64-v8a` or
-`x86_64`, `TKP_SDL_PREFIX` pointing to the target SDL3 installation, and a
-matching installed Swift SDK (`TKP_SWIFT_SDK`). Cross-compiled Linux builds
+`x86_64`, and a matching installed Swift SDK (`TKP_SWIFT_SDK`). Cross-compiled Linux builds
 can specify `TKP_SWIFT_SDK` and `TKP_SWIFT_TRIPLE`.
 When the cross toolchain limits package searches to its sysroot, set
 `TunkiPlatform_DIR` to the installed `lib/cmake/TunkiPlatform` directory in
@@ -338,8 +337,11 @@ policies, SDL/Exo graphics and CRAS capture/playback.
 
 The Darwin provider targets PureDarwin's native services without linking the
 AppKit, CoreWLAN or CoreBluetooth frameworks that Tunki itself implements.
-The optional SDL3 provider supplies windows, input, audio and display on a
-system with an SDL3 video driver. Build with SwiftPM:
+The graphical provider connects directly to the Wayland compositor used by
+[PureDarwin's Argon desktop](https://puredarwin.org/handbook/frameworks/display.html).
+It uses libwayland-client and xkbcommon for monitor discovery, native surfaces,
+window management and keyboard, pointer and touch events. Build the headless
+development configuration with SwiftPM:
 
 ```sh
 swift build --product TunkiPlatformDarwin --traits Darwin
@@ -352,25 +354,28 @@ services and development headers available on the target.
 | Trait | Provider |
 |---|---|
 | `DarwinCore` | POSIX event loop, timers, descriptor watches, storage and headless windows |
-| `DarwinSDL` | DarwinCore and the shared SDL3 provider |
+| `DarwinWayland` | Direct Wayland windows, displays, presentation surfaces and input |
 | `DarwinWiFi` | Interface discovery, power, hardware address, scanning, joining open/WPA2-Personal networks and link monitoring through IO80211Family |
 | `DarwinBluetooth` | Controller state, BLE central and peripheral GATT, scanning and advertising through `org.pureswift.bluetoothd` XPC |
 | `DarwinDesktop` | Global CFPreferences appearance, IOKit power assertions and battery state |
 | `DarwinSecrets` | Generic passwords in Keychain via Security |
-| `Darwin` | All of the above |
+| `Darwin` | Core, native system services and media library (enable DarwinWayland separately for graphical builds) |
 
 Without a Darwin trait, the Darwin product returns no interface. Each native
-service trait also enables DarwinCore. The `DarwinSDL` trait enables the shared
-`SDL` trait and needs SDL3 (3.2 or newer), with a driver appropriate to the
-system. The C provider can also be built without SwiftPM, using the PureDarwin
-SDK and CMake:
+service trait also enables DarwinCore. On a PureDarwin system with the Wayland
+development libraries installed, use `swift build --product TunkiPlatformDarwin
+--traits Darwin,DarwinWayland`. The C provider can also be built using the
+PureDarwin SDK and CMake:
 
 ```sh
-cmake -S . -B build -DTKP_BUILD_DARWIN=ON -DTKP_BUILD_SDL=ON
+cmake -S . -B build -DTKP_BUILD_DARWIN=ON -DTKP_DARWIN_WAYLAND=ON
 cmake --build build --target TKPDarwin
 ```
 
-Set `TKP_DARWIN_SDL=OFF` and omit `TKP_BUILD_SDL` for a headless provider. The CMake options
+When configuring on Darwin with `WAYLAND_DISPLAY` set, CMake enables
+`TKP_DARWIN_WAYLAND` by default. Set it to OFF for headless development.
+Graphical builds need Wayland and xkbcommon development headers and libraries.
+The CMake options
 `TKP_DARWIN_WIFI`, `TKP_DARWIN_BLUETOOTH`, `TKP_DARWIN_DESKTOP` and
 `TKP_DARWIN_SECRETS` select the native services; all four default to ON when
 building Darwin. `TunkiPlatform::Darwin` is the corresponding CMake target.
@@ -398,7 +403,7 @@ command interface.
 Desktop notifications, the remaining desktop services, location, accessibility
 and MIDI on Darwin still require providers. Services missing from the SDK or
 system daemon can be left disabled. On macOS, `Scripts/test-darwin.sh` checks
-trait gating, the loader, timers, dummy SDL surfaces and service validation.
+trait gating, the loader, timers, headless surfaces and service validation.
 An emulated IO80211Family interface exercises Wi-Fi wire records, WPA2 key
 derivation, scan and association completions, timeouts, and link changes.
 A mock Bluetooth service verifies the legacy discovery protocol and versioned XPC interactions for both GATT roles, MTU, notifications and dynamic service publication. Real radio operations need a PureDarwin machine with supported hardware.
@@ -409,15 +414,14 @@ The Darwin trait includes the shared Swift file provider and per-application
 SQLite media catalog. Use the CMake options `TKP_DARWIN_FILE_ACCESS` and
 `TKP_DARWIN_MEDIA_LIBRARY` to control file access and indexing independently.
 The canonical Darwin product includes Swift and C implementation targets;
-disable file access to use the C-only provider. The SDL3 file picker is
-enabled by `DarwinSDL`. The catalog uses POSIX media directories and
+disable file access to use the C-only provider. The catalog uses POSIX media directories and
 explicit roots, without importing the proprietary media frameworks.
 
 ## Android backend
 
 The Android PAL targets ordinary Activity-based apps on Android 12 (API 31)
-and newer, for ARM64 and x86-64. It shares the SDL provider for geometry,
-windowing, input and lifecycle, returning an `ANativeWindow *` as
+and newer, for ARM64 and x86-64. Native Activities and SurfaceViews provide
+geometry, windows and input, returning an `ANativeWindow *` as
 `kTKPSurfaceAndroid`. SwiftJava calls the Android framework and the Java host
 owns framework callbacks. Android Native provides the shared application
 context and hardware sensor discovery. AAudio handles PCM streams, and the
@@ -427,25 +431,25 @@ NDK MediaCodec, MediaExtractor and MediaMuxer APIs provide compressed media.
 cmake -S . -B build-android -G Ninja \
   -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
   -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=31 \
-  -DTKP_SDL_PREFIX="$SDL_PREFIX" \
   -DTKP_SWIFT_SDK=swift-6.4.4-RELEASE_android
 cmake --build build-android
 ```
 
 The output is `build-android/libTunkiPlatform.so`. Package the Android host
-Java sources and manifest from `Android/Host`, the matching SDL Java sources,
-SDL3, the Swift Android runtime libraries and the NDK shared C++ runtime in
-the application. `PALActivity` can be subclassed to supply the application's
-SDL entry point. Initialize and pump the PAL from that native SDL thread.
+Java sources and manifest from `Android/Host`, the Swift Android runtime
+libraries and the NDK shared C++ runtime in the application. Export
+`int TKPApplicationMain(int argc, char **argv)` from `libmain.so` and subclass
+`PALActivity` as the application's Activity. Override `applicationLibrary()`
+and `applicationEntryPoint()` for custom names. Initialize and pump the PAL
+from the application's PAL thread; the Android host owns the main Looper.
 
 For SwiftPM development, `Scripts/build-android.sh` uses the installed Android
-Swift SDK and produces `libTunkiPlatformAndroid.so`. Set `ANDROID_NDK_HOME`
-and `SDL_PREFIX`. The script isolates the Android dependency graph and accepts
+Swift SDK and produces `libTunkiPlatformAndroid.so`. Set `ANDROID_NDK_HOME`. The script isolates the Android dependency graph and accepts
 `TKP_ANDROID_TRAITS`, a comma-separated list of the following traits.
 
 | Trait | Provider |
 |---|---|
-| `AndroidCore` | Activity lifecycle, SDL, loop, storage, logging, permissions |
+| `AndroidCore` | Native Activity lifecycle, multiple windows and monitors, input, loop, storage, logging, permissions |
 | `AndroidWiFi` | Wi-Fi status, scans, system-approved and app-local joins |
 | `AndroidBluetooth` | BLE central and peripheral operations, GATT publication and advertising |
 | `AndroidMedia` | Native AAudio PCM streams, MediaCodec, MediaExtractor, MediaMuxer |
@@ -465,11 +469,10 @@ NSD TXT records on Android versions before API 37 support UTF-8 text values;
 arbitrary binary values return unsupported.
 
 `Scripts/test-android.sh` builds a standalone smoke APK from the canonical
-CMake PAL. Set `ANDROID_HOME`, `JAVA_HOME`, `SDL_JAVA_SOURCES`,
-`SWIFT_ANDROID_RUNTIME`, and `TKP_ANDROID_LIBRARY` in addition to the SDK and
-SDL paths above. With `--device`, it installs and launches the test app on the
+CMake PAL. Set `ANDROID_HOME`, `JAVA_HOME`,
+`SWIFT_ANDROID_RUNTIME`, and `TKP_ANDROID_LIBRARY` in addition to the NDK and SDK paths above. With `--device`, it installs and launches the test app on the
 selected adb device. The `TKPSmoke` logcat tag reports the outcome including
-window creation, storage, PCM output and an AAC codec/muxer/extractor roundtrip.
+window creation, secondary display detachment and reattachment, storage, PCM output and an AAC codec/muxer/extractor roundtrip.
 
 ## File and media library contracts
 
@@ -569,8 +572,7 @@ Keep the callback context alive until any concurrent invalidation has returned.
 Other notifications run inside the event pump. Stopping a scene or window
 handler abandons its notifications; the accepted operations may still finish.
 
-Linux, ChromeOS (native and Crostini), PureDarwin and the standalone SDL
-provider share the desktop implementation. The SDL trait supplies native
+Linux, ChromeOS (native and Crostini) and the standalone SDL provider share the SDL desktop implementation. The SDL trait supplies native
 monitor enumeration, current and fullscreen modes, display hotplug, multiple
 independently renderable windows and scene membership. Legacy indexed displays
 are backed by the same snapshot. The display's connection ID survives mode and
@@ -598,14 +600,28 @@ configuration remains a separate capability, requiring an authorized native
 configuration provider. SDL omits fields such as mirroring and connector type
 when these cannot be determined from its public API.
 
-The POSIX provider, including headless DarwinCore builds, retains its synthetic
-monitor, virtual scenes and windows, estimated links and read-only topology.
-The Android windowing and input migration is a separate provider stage.
+The direct Wayland provider for PureDarwin uses its own wl_display, wl_output,
+xdg-shell and xdg-output objects, with wl_surface render handles and wl_shm
+software presentation. It follows compositor placement policy and observes
+output hotplug. Display links use estimated refresh timing. The POSIX provider,
+including headless DarwinCore builds, retains its synthetic monitor, virtual
+scenes and windows and read-only topology.
+
+Android reflects DisplayManager topology and display modes. Interactive
+toplevel windows use Activities, including secondary-display launches where
+the system permits them. Child windows use independent surfaces in the
+Activity host. Presentation scenes use Android Presentation windows bound to
+a selected display. On display loss, the presentation scene detaches and can
+be explicitly assigned to another monitor, preserving the logical handles.
+Resizable Activities respond to native freeform, desktop and ChromeOS ARC
+layout changes. The system controls top-level sizing and placement;
+window-local mode requests are preferences. Standard applications cannot
+make global display configuration transactions.
 
 Linux CI runs the scene tests against SDL's dummy video driver, an Xorg dummy
 server with two RandR outputs and nested Weston with two Wayland outputs. The
 tests inject SDL display connection events to exercise ID reuse and surface
-invalidation. Hardware display connections and ChromeOS host-specific
+invalidation. The direct Wayland provider is tested on two nested Weston outputs as well. Hardware display connections and ChromeOS host-specific
 compositor behavior can be exercised using the same test executable.
 
 ## The C contract's rules
@@ -690,4 +706,4 @@ sensor readings, local network service advertising, advanced drag
 and clipboard support still need providers on Linux. The headless POSIX library continues
 to provide core, descriptor watching, display, storage, windowing records and
 permissions. Wi-Fi has a protocol and still needs a Swift consumer adapter over
-its table. Android still needs its own native provider.
+its table.

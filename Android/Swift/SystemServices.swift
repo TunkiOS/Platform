@@ -147,9 +147,9 @@ private let accessibilityTable: UnsafePointer<TKPAccessibilityInterface> = {
             values.append(["id":String(node.identifier),"parent":String(node.parent),"role":node.role.rawValue,"state":node.state.rawValue,
                 "label":text(node.label) ?? "","value":text(node.value) ?? "","hint":text(node.hint) ?? "","x":node.frame.origin.x,"y":node.frame.origin.y,"width":node.frame.size.width,"height":node.frame.size.height])
         }
-        let result = issue("accessibility.tree",["window":String(UInt(bitPattern:window)),"nodes":values]); if result == .success { accessibilityWindow = window }; return result
+        let result = issue("accessibility.tree",["window":String(TKPAndroidWindowIdentifier(window)),"nodes":values]); if result == .success { accessibilityWindow = window }; return result
     }
-    value.setFocus = { _, id in _ = command("accessibility.focus",["id":String(id)]) }
+    value.setFocus = { window, id in _ = command("accessibility.focus",["id":String(id),"window":String(TKPAndroidWindowIdentifier(window))]) }
     value.announce = { if let text = text($0) { _ = command("accessibility.announce",["text":text]) } }
     return table(value)
 }()
@@ -208,7 +208,7 @@ func dispatchSystem(_ event: Fields) {
     case "desktop.dialog": let paths = event["paths"] as? [String] ?? []; withStrings(paths) { desktop.dialogFinished?(desktop.context,token(event),$0,paths.count,resultStatus(event)) }
     case "desktop.mediaKey": if let key = TKPMediaKey(rawValue:Int32(number(event,"key"))) { desktop.mediaKeyPressed?(desktop.context,key) }
     case "accessibility.active": accessibility.activeChanged?(accessibility.context,boolean(event))
-    case "accessibility.action": if let window = accessibilityWindow, token(event,"window") == UInt64(UInt(bitPattern:window)), let action = TKPAccessibilityAction(rawValue:Int32(number(event,"action"))) { accessibility.actionRequested?(accessibility.context,window,token(event,"id"),action) }
+    case "accessibility.action": if let window = TKPAndroidWindowForIdentifier(token(event,"window")), let action = TKPAccessibilityAction(rawValue:Int32(number(event,"action"))) { accessibility.actionRequested?(accessibility.context,window,token(event,"id"),action) }
     case "midi.changed": midi.endpointsChanged?(midi.context)
     case "midi.data": data(event).withUnsafeBytes { midi.received?(midi.context,Int32(clamping:number(event,"id")),decimal(event,"timestamp"),$0.bindMemory(to:UInt8.self).baseAddress,$0.count) }
     default: break
