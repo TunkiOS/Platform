@@ -5,6 +5,7 @@ module CTKP {
     header "TKPBluetooth.h"
     header "TKPDesktop.h"
     header "TKPDisplay.h"
+    header "TKPMetal.h"
     header "TKPMonitors.h"
     header "TKPScenes.h"
     header "TKPInput.h"
