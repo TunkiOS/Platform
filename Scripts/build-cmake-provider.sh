@@ -13,6 +13,9 @@ unset TKP_ANDROID
 args=(--scratch-path "$scratch" --traits "${TKP_CMAKE_TRAITS:-$provider}")
 if [ -n "${TKP_CMAKE_SWIFT_SDK:-}" ]; then args+=(--swift-sdk "$TKP_CMAKE_SWIFT_SDK"); fi
 if [ -n "${TKP_CMAKE_SWIFT_TRIPLE:-}" ]; then args+=(--triple "$TKP_CMAKE_SWIFT_TRIPLE"); fi
+case "$provider" in
+    Linux|ChromeOS|Android) args+=(-Xlinker "--version-script=$root/cmake/TunkiPlatform.exports") ;;
+esac
 if [ "$provider" = Android ]; then
     : "${ANDROID_NDK_HOME:?Set ANDROID_NDK_HOME to the target Android NDK}"
     : "${SDL_PREFIX:?Set SDL_PREFIX to the target Android SDL3 installation}"
