@@ -35,3 +35,11 @@ for stack in bluez floss; do
     trap - EXIT
     if grep -q 'Task exception\|Traceback' "$log"; then cat "$log"; exit 1; fi
 done
+
+
+if [ "$(uname)" = Linux ]; then
+    Scripts/test-file-provider.sh "$bin/libTunkiPlatformChromeOS.$suffix" portal
+    swift build --product TunkiPlatformChromeOS --traits ChromeOSCrostini
+    guest=$(swift build --show-bin-path --traits ChromeOSCrostini)
+    Scripts/test-file-provider.sh "$guest/libTunkiPlatformChromeOS.$suffix" guest
+fi
