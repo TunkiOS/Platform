@@ -12,6 +12,7 @@ final class CatalogWatch {
     private let queue: DispatchQueue
     private let changed: () -> Void
     private let limit = 4096
+    private let canceled = DispatchGroup()
     #if os(Linux)
     private let descriptor: Int32
     private var source: DispatchSourceRead?
@@ -30,7 +31,8 @@ final class CatalogWatch {
             let source = DispatchSource.makeReadSource(fileDescriptor: descriptor, queue: queue)
             source.setEventHandler { [weak self] in self?.drain() }
             let fd = descriptor
-            source.setCancelHandler { close(fd) }
+            canceled.enter()
+            source.setCancelHandler { [canceled] in close(fd); canceled.leave() }
             self.source = source
             source.resume()
         }
@@ -57,7 +59,8 @@ final class CatalogWatch {
         let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd,
             eventMask: [.write, .rename, .delete, .attrib, .revoke], queue: queue)
         source.setEventHandler { [weak self] in self?.changed() }
-        source.setCancelHandler { close(fd) }
+        canceled.enter()
+        source.setCancelHandler { [canceled] in close(fd); canceled.leave() }
         watched[key] = source
         source.resume()
         #endif
@@ -103,6 +106,9 @@ final class CatalogWatch {
         watched.removeAll()
         #endif
     }
+
+    /// Wait outside the worker queue for every source, including pruned watches.
+    func waitUntilStopped() { canceled.wait() }
 
     deinit { stop() }
 }
