@@ -533,20 +533,55 @@ logical handle immediately. Readiness and native surface availability are
 separate. An acquired native surface lease identifies a specific generation.
 A renderer invalidation callback must stop use of that generation, release
 its lease and return without waiting for the event pump or the UI thread.
+A renderer may release on another thread while the callback is executing.
+Keep the callback context alive until any concurrent invalidation has returned.
 Other notifications run inside the event pump. Stopping a scene or window
 handler abandons its notifications; the accepted operations may still finish.
 
-The POSIX provider exposes one synthetic monitor, virtual scenes and windows,
-estimated display links, and read-only topology. It reports native surface
-acquisition and global configuration as unsupported. Desktop SDL and Android
-native providers can implement these same optional contracts in their own
-provider changes.
+Linux, ChromeOS (native and Crostini), PureDarwin and the standalone SDL
+provider share the desktop implementation. The SDL trait supplies native
+monitor enumeration, current and fullscreen modes, display hotplug, multiple
+independently renderable windows and scene membership. Legacy indexed displays
+are backed by the same snapshot. The display's connection ID survives mode and
+geometry changes; mode IDs are refreshed when the topology revision changes.
+A disconnected display's ID and frame links are invalidated even when SDL later
+reports the same native display ID.
+
+Interactive windows report actual compositor placement. On X11, window
+position and monitor placement are requests subject to the window manager.
+Wayland exposes placement through compositor policy and supports fullscreen
+output selection for presentation windows. Arbitrary toplevel positioning is
+unavailable there, and the compositor can restrict simultaneous fullscreen
+visibility on one output. An interactive scene spanning several outputs reports its
+focused window's monitor or zero if the scene has no single actual monitor.
+Presentation scenes have a dedicated noninteractive output. Removing that
+output invalidates their native surfaces, cancels active pointers, and keeps
+their logical scene and window handles. Assign the scene to a connected monitor
+to create fresh native surface generations.
+
+SDL supplies each window's native SDL_Window handle and independent software
+pixel presentation. Display links use estimated timing from the monitor's
+reported refresh rate. Window-local mode preferences select an SDL fullscreen
+mode and the monitor snapshot reports the mode actually applied. System-wide
+configuration remains a separate capability, requiring an authorized native
+configuration provider. SDL omits fields such as mirroring and connector type
+when these cannot be determined from its public API.
+
+The POSIX provider, including headless DarwinCore builds, retains its synthetic
+monitor, virtual scenes and windows, estimated links and read-only topology.
+The Android windowing and input migration is a separate provider stage.
+
+Linux CI runs the scene tests against SDL's dummy video driver, an Xorg dummy
+server with two RandR outputs and nested Weston with two Wayland outputs. The
+tests inject SDL display connection events to exercise ID reuse and surface
+invalidation. Hardware display connections and ChromeOS host-specific
+compositor behavior can be exercised using the same test executable.
 
 ## The C contract's rules
 
 `TKP.h` opens with them: every struct begins with its size, strings are
 UTF-8, memory a callee returns is released with the table's `free`, one
-thread calls everything but `wake`, `stop`, `postCallback` and `postEvent`,
+thread calls everything but `wake`, `stop`, `postCallback`, `postEvent`, and the surface lease acquire/release functions,
 members of an extension table may be null, a failure leaves the out
 parameters alone, only fixed-width integers appear in layouts, times are
 seconds as `double`, and a table only gains members at its end.
