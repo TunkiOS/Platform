@@ -76,7 +76,7 @@ set(CMAKE_C_EXTENSIONS ON)
 set(_tkp_headers
   include/TKP.h include/TKPAccessibility.h include/TKPAudio.h include/TKPBluetooth.h
   include/TKPDesktop.h include/TKPDisplay.h include/TKPInput.h include/TKPLoader.h
-  include/TKPLocation.h include/TKPFiles.h include/TKPMedia.h include/TKPLog.h include/TKPMIDI.h include/TKPNetwork.h include/TKPPermissions.h include/TKPSecrets.h
+  include/TKPLocation.h include/TKPFiles.h include/TKPMedia.h include/TKPMediaLibrary.h include/TKPLog.h include/TKPMIDI.h include/TKPNetwork.h include/TKPPermissions.h include/TKPSecrets.h
   include/TKPStorage.h include/TKPWiFi.h include/TKPWindowing.h)
 
 add_library(TKPHeaders INTERFACE)
