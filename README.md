@@ -466,10 +466,18 @@ operations; permissions and consent are evaluated when each operation runs.
 
 The shared filesystem provider enables `FileAccess` and the SQLite-backed
 catalog enables `MediaLibrary` (which includes `FileAccess`). `MediaJPEG`
-adds the PureSwift JPEG thumbnail decoder for bounded image previews. The
-SQLite and JPEG engines are included through automatic library products.
+adds the PureSwift JPEG thumbnail decoder for bounded image previews.
+`MediaPNG` adds PNG decoding, `MediaFFmpeg` adds audio/video tags, duration,
+dimensions, cover art and video thumbnails, and `MediaTags` adds atomic audio
+tag editing through TagLib. These optional providers link only when selected.
+The SQLite and Swift JPEG implementation targets use automatic library products;
+the C libraries are supplied by the selected target toolchain or system image.
+The shared indexer updates on inotify/kqueue hints and periodically reconciles
+the filesystem.
 Build the shared catalog smoke test with
-`swift run --traits MediaLibrary tkp-file-catalog-tests`.
+`swift run --traits MediaLibrary tkp-file-catalog-tests`. With the optional
+C libraries installed, use `--traits MediaJPEG,MediaPNG,MediaTags` to exercise
+metadata and thumbnail providers too.
 
 ## The C contract's rules
 
