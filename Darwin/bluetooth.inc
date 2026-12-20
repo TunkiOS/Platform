@@ -370,7 +370,7 @@ static TKPStatus bluetooth_publish_async(uint64_t token, const TKPGATTService *s
 static void bluetooth_stop_advertising(void) { if (bluetooth_native) native_send(CFSTR("stopAdvertising"), NULL, NativeIgnore, 0, NULL, NULL, false); }
 
 static const TKPBluetoothInterface darwin_bluetooth = {
-    .size = sizeof(TKPBluetoothInterface), .version = kTKPBluetoothInstanceVersion,
+    .size = sizeof(TKPBluetoothInterface), .version = kTKPBluetoothVersion,
     .setHandler = bluetooth_set_handler, .state = bluetooth_state,
     .startScan = bluetooth_start_scan, .stopScan = bluetooth_stop_scan,
     .connect = bluetooth_connect, .disconnect = bluetooth_disconnect,
