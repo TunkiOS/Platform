@@ -1,0 +1,5 @@
+module CFilePNG [system] {
+    header "shim.h"
+    link "png"
+    export *
+}
