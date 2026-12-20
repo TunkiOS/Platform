@@ -1,0 +1,18 @@
+#!/bin/bash
+# Darwin PAL trait combinations, using SDL's dummy video/audio devices.
+set -eu
+cd "$(dirname "$0")/.."
+mkdir -p .build/darwin-tests
+cc=${CC:-cc}
+"$cc" -Wall -Wextra -Werror -Iinclude Loader/tkp_loader.c Tests/darwin_tests.c -o .build/darwin-tests/core
+"$cc" -Wall -Wextra -Werror -Iinclude -DEXPECT_WIFI -DEXPECT_BLUETOOTH -DEXPECT_DESKTOP -DEXPECT_SECRETS -DEXPECT_SDL \
+    Loader/tkp_loader.c Tests/darwin_tests.c -o .build/darwin-tests/full
+swift build --product TunkiPlatformDarwin --disable-default-traits
+bin=$(swift build --show-bin-path --disable-default-traits)
+.build/darwin-tests/core "$bin/libTunkiPlatformDarwin.dylib" disabled
+swift build --product TunkiPlatformDarwin --traits DarwinCore
+bin=$(swift build --show-bin-path --traits DarwinCore)
+.build/darwin-tests/core "$bin/libTunkiPlatformDarwin.dylib"
+swift build --product TunkiPlatformDarwin --traits Darwin
+bin=$(swift build --show-bin-path --traits Darwin)
+SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy .build/darwin-tests/full "$bin/libTunkiPlatformDarwin.dylib"

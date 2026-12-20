@@ -20,6 +20,10 @@ jobs:
         run: |
           swift build
           swift run tkp-swift-tests .build/debug/libTunkiPlatformPOSIX.dylib
+      - name: Darwin PAL
+        run: |
+          brew install sdl3
+          Scripts/test-darwin.sh
       - name: CMake
         run: |
           cmake -S . -B build -G Ninja -DTKP_BUILD_SWIFT=ON -DTKP_FETCH_BLUETOOTH=ON
