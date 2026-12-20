@@ -334,7 +334,8 @@ int TKPApplicationMain(int argc, char **argv) {
     CHECK(pal->displayCount() && pal->displayInfo(0, &display) == kTKPStatusSuccess);
     CHECK(display.scale > 0 && display.frame.size.width > 0);
     CHECK(pal->extension(kTKPWiFiExtension, 2));
-    CHECK(pal->extension(kTKPBluetoothExtension, 2));
+    CHECK(pal->extension(kTKPBluetoothExtension, kTKPBluetoothVersion));
+    CHECK(!pal->extension(kTKPBluetoothExtension, kTKPBluetoothVersion + 1));
     CHECK(pal->extension(kTKPDesktopExtension, 1));
     CHECK(pal->extension(kTKPFilesExtension, 1));
     CHECK(catalog_test(pal) == 0);
