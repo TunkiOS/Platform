@@ -73,6 +73,32 @@ int main(int argc, char **argv) {
             second = item;
     }
     CHECK(first && second && (second->capabilities & kTKPMonitorCapabilityTemporary));
+    if (getenv("XDG_CURRENT_DESKTOP") && !strcmp(getenv("XDG_CURRENT_DESKTOP"), "Argon")) {
+        // The Argon profile advertises only the operations currently honored
+        // by neuswc. Exercise the same PAL profile against a real protocol server.
+        CHECK(second->capabilities & kTKPMonitorCapabilityConfigureMode);
+        CHECK(
+            !(second->capabilities & (kTKPMonitorCapabilityConfigureScale | kTKPMonitorCapabilityConfigurePosition |
+                                      kTKPMonitorCapabilityConfigureRotation | kTKPMonitorCapabilityConfigureEnabled)));
+        TKPMonitorConfiguration change = {.size = sizeof change,
+                                          .monitor = second->identifier,
+                                          .changes = kTKPMonitorCapabilityConfigurePosition,
+                                          .position = {0, 0}};
+        TKPMonitorRequest request = {.size = sizeof request,
+                                     .operation = kTKPMonitorOperationValidate,
+                                     .revision = before->revision,
+                                     .configurations = &change,
+                                     .configurationCount = 1};
+        CHECK(configure(&request) == kTKPMonitorResultUnsupported);
+        change.changes = kTKPMonitorCapabilityConfigureMode;
+        change.mode = second->currentMode;
+        CHECK(configure(&request) == kTKPMonitorResultSuccess);
+        monitors->destroySnapshot(before);
+        pal->shutdown();
+        TKPLibraryClose(library);
+        puts("Argon monitor capability profile tests passed");
+        return 0;
+    }
     CHECK(second->capabilities & kTKPMonitorCapabilityConfigureScale);
     TKPMonitorID first_id = first->identifier, second_id = second->identifier;
     TKPPoint original = second->bounds.origin;
@@ -131,6 +157,27 @@ int main(int argc, char **argv) {
     request.revision = after->revision;
     request.operation = kTKPMonitorOperationPersistent;
     CHECK(configure(&request) == kTKPMonitorResultUnsupported);
+    change.changes = kTKPMonitorCapabilityConfigurePosition;
+    change.position = (TKPPoint){0, first->bounds.size.height};
+    request.operation = kTKPMonitorOperationTemporary;
+    request.confirmationDuration = 15;
+    CHECK(configure(&request) == kTKPMonitorResultSuccess && token);
+    request = (TKPMonitorRequest){
+        .size = sizeof request, .operation = kTKPMonitorOperationConfirm, .revision = revision, .transaction = token};
+    CHECK(configure(&request) == kTKPMonitorResultSuccess);
+    monitors->destroySnapshot(after);
+    after = snapshot();
+    CHECK(find(after, second_id)->bounds.origin.y == change.position.y);
+    change.position = original;
+    request = (TKPMonitorRequest){.size = sizeof request,
+                                  .operation = kTKPMonitorOperationTemporary,
+                                  .revision = after->revision,
+                                  .configurations = &change,
+                                  .configurationCount = 1};
+    CHECK(configure(&request) == kTKPMonitorResultSuccess && token);
+    request = (TKPMonitorRequest){
+        .size = sizeof request, .operation = kTKPMonitorOperationConfirm, .revision = revision, .transaction = token};
+    CHECK(configure(&request) == kTKPMonitorResultSuccess);
     monitors->destroySnapshot(after);
     monitors->destroySnapshot(before);
     pal->shutdown();
