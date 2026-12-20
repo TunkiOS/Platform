@@ -168,6 +168,9 @@ int main(void) {
 
 static const char *native_peer = "11:22:33:44:55:66/public";
 static const char *native_central = "22:33:44:55:66:77/public";
+static unsigned channel_received, channel_sent, channel_closed;
+static const char *channel_outgoing = "00000000-0000-4000-8000-000000000101";
+static const char *channel_incoming = "00000000-0000-4000-8000-000000000102";
 static CFStringRef client_link, server_link;
 static unsigned native_discovered, native_connected, native_services, native_characteristics, native_values, native_writes;
 static unsigned native_published_count, native_read_count, native_write_count, native_subscribed, native_notify_count, native_responses;
@@ -248,6 +251,36 @@ static void mock_native_request(MockConnection *peer, xpc_object_t message) {
         CFMutableDictionaryRef link = mock_link(client_link, native_peer, true);
         mock_emit(peer, 0, CFSTR("connected"), link, true);
         mock_emit(peer, id, CFSTR("link"), link, true); CFRelease(link);
+    } else if (native_get(request, CFSTR("publishLEChannel"))) {
+        int psm = 0x80;
+        CFNumberRef number = CFNumberCreate(NULL, kCFNumberIntType, &psm);
+        mock_emit(peer, id, CFSTR("psm"), number, true); CFRelease(number);
+    } else if (native_get(request, CFSTR("unlistenLEChannel"))) {
+        mock_emit(peer, id, CFSTR("success"), NULL, false);
+    } else if (native_get(request, CFSTR("openLEChannel"))) {
+        CFStringRef channel = native_string(channel_outgoing);
+        mock_emit(peer, id, CFSTR("channel"), channel, true); CFRelease(channel);
+    } else if (native_get(request, CFSTR("leChannelInfo"))) {
+        CFMutableDictionaryRef info = native_dictionary();
+        native_put_integer(info, CFSTR("psm"), 0x80);
+        native_put_integer(info, CFSTR("localMTU"), 64);
+        native_put_integer(info, CFSTR("remoteMTU"), 64);
+        mock_emit(peer, id, CFSTR("leChannelInfo"), info, false); CFRelease(info);
+    } else if ((fields = native_get(request, CFSTR("sendLEChannel")))) {
+        CFDataRef data = native_get(fields, CFSTR("data"));
+        CHECK(data && CFDataGetLength(data) == 3 && !memcmp(CFDataGetBytePtr(data), "abc", 3));
+        channel_sent++;
+        mock_emit(peer, id, CFSTR("success"), NULL, false);
+    } else if ((fields = native_get(request, CFSTR("receiveLEChannel")))) {
+        if (channel_received == 0) {
+            channel_received++;
+            CFDataRef data = CFDataCreate(NULL, (const uint8_t *)"xyz", 3);
+            mock_emit(peer, id, CFSTR("data"), data, true); CFRelease(data);
+        }
+        // A subsequent read waits for data until the channel is closed.
+    } else if (native_get(request, CFSTR("closeLEChannel"))) {
+        channel_closed++;
+        mock_emit(peer, id, CFSTR("success"), NULL, false);
     } else if (native_get(request, CFSTR("exchangeMTU"))) {
         int mtu = 247;
         CFNumberRef number = CFNumberCreate(NULL, kCFNumberIntType, &mtu);
@@ -564,6 +597,60 @@ static void test_instance_server(void) {
     instance_server_test = false;
 }
 
+static unsigned channel_published, channel_unpublished, channel_opened;
+static int channel_fd = -1;
+
+static void l2cap_published(void *context, uint64_t token, uint16_t psm, TKPStatus status) {
+    (void)context; CHECK(token == 31 && psm == 0x80 && status == kTKPStatusSuccess); channel_published++;
+}
+static void l2cap_unpublished(void *context, uint64_t token, uint16_t psm, TKPStatus status) {
+    (void)context; CHECK(token == 32 && psm == 0x80 && status == kTKPStatusSuccess); channel_unpublished++;
+}
+static void l2cap_opened(void *context, uint64_t token, const char *peer, uint16_t psm, int fd, TKPStatus status) {
+    (void)context;
+    CHECK(psm == 0x80 && fd >= 0 && status == kTKPStatusSuccess);
+    CHECK((token == 33 && !strcmp(peer, native_peer)) || (token == 0 && !strcmp(peer, native_central)));
+    channel_fd = fd;
+    channel_opened++;
+}
+
+static void test_l2cap(void) {
+    const TKPL2CAPInterface *channel = darwin_bluetooth.l2cap;
+    CHECK(channel && channel->size == sizeof *channel);
+    TKPL2CAPHandler handler = {.size = sizeof handler, .published = l2cap_published,
+        .unpublished = l2cap_unpublished, .opened = l2cap_opened};
+    channel->setHandler(&handler);
+    CHECK(channel->publish(31, true) == kTKPStatusSuccess);
+    pump_until(&channel_published, 1);
+    CHECK(channel->open(33, native_peer, 0x80) == kTKPStatusSuccess);
+    pump_until(&channel_opened, 1);
+    CHECK(write(channel_fd, "abc", 3) == 3);
+    pump_until(&channel_sent, 1);
+    char bytes[3];
+    ssize_t length = -1;
+    for (unsigned i = 0; i < 1000 && length < 0; i++) {
+        timer_slot.callback(timer_slot.context);
+        length = recv(channel_fd, bytes, sizeof bytes, MSG_DONTWAIT);
+        if (length < 0) usleep(1000);
+    }
+    CHECK(length == 3 && !memcmp(bytes, "xyz", 3));
+    close(channel_fd);
+    pump_until(&channel_closed, 1);
+
+    CFMutableDictionaryRef event = native_dictionary();
+    CFDictionarySetValue(event, CFSTR("connection"), server_link);
+    native_put_string(event, CFSTR("channel"), channel_incoming);
+    native_put_integer(event, CFSTR("psm"), 0x80);
+    mock_emit(mock_connection, 0, CFSTR("incomingChannel"), event, false);
+    CFRelease(event);
+    pump_until(&channel_opened, 2);
+    close(channel_fd);
+    pump_until(&channel_closed, 2);
+    CHECK(channel->unpublish(32, 0x80) == kTKPStatusSuccess);
+    pump_until(&channel_unpublished, 1);
+    channel->setHandler(NULL);
+}
+
 static void test_native(void) {
     native_mode = true;
     client_link = CFSTR("00000000-0000-4000-8000-000000000001");
@@ -595,6 +682,7 @@ static void test_native(void) {
     CHECK(native_responses == 2 && native_notify_count == 1);
     darwin_bluetooth.setServerHandler(NULL);
     test_instance_server();
+    test_l2cap();
     darwin_bluetooth.setHandler(NULL);
     CHECK(!mock_connection && !timer_slot.active);
 }
