@@ -3,6 +3,10 @@
 #include "TKP.h"
 #include "TKPMonitors.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /* The portable event loop with native SDL services when the SDL trait is
  * enabled. Platform-specific providers can copy this table and add services. */
 const TKPInterface *TKPBackendGetInterface(uint32_t version);
@@ -16,7 +20,11 @@ typedef struct TKPBackendMonitorProvider {
     void (*shutdown)(void);
 } TKPBackendMonitorProvider;
 
+/* Register a provider once; the active compositor selects the first available service. */
 void TKPBackendSetMonitorProvider(const TKPBackendMonitorProvider *provider);
 /* Invoke on the PAL event loop when a native service reports a topology change. */
 void TKPBackendMonitorProviderChanged(void);
+#ifdef __cplusplus
+}
+#endif
 #endif
