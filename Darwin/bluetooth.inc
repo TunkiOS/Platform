@@ -1,15 +1,19 @@
 #include "TKPBluetooth.h"
 #include <dispatch/dispatch.h>
 #include <xpc/xpc.h>
+#include <time.h>
 
-/* PureDarwin's pdbluetoothd owns the HCI controller and NimBLE host. Its
- * current privileged XPC interface exposes controller status and discovery
- * as a stream of lines, followed by a dictionary with done=true.
- * https://github.com/PureDarwin/PureDarwin/blob/5a6063e44899297b280ae8909bf5971343e716db/src/Userspace/pdbluetoothd/pdbt_xpc.h */
+/* The existing line/done scan and status interface is retained for older
+ * system images. The versioned XPC service keeps a persistent session. */
 typedef struct BluetoothLine {
     struct BluetoothLine *next;
     char *text;
 } BluetoothLine;
+
+typedef struct BluetoothMessage {
+    struct BluetoothMessage *next;
+    xpc_object_t message;
+} BluetoothMessage;
 
 typedef struct BluetoothCommand {
     xpc_connection_t connection;
@@ -17,6 +21,8 @@ typedef struct BluetoothCommand {
     dispatch_semaphore_t invalidated;
     pthread_mutex_t lock;
     BluetoothLine *head, *tail;
+    BluetoothMessage *messages, *messageTail;
+    size_t messageCount;
     bool done, failed, scan;
     double deadline;
 } BluetoothCommand;
@@ -34,6 +40,10 @@ typedef struct BluetoothSeen {
     char identifier[32];
 } BluetoothSeen;
 static BluetoothSeen *bluetooth_seen;
+
+static void bluetooth_free_messages(BluetoothMessage *message) {
+    while (message) { BluetoothMessage *next = message->next; xpc_release(message->message); free(message); message = next; }
+}
 
 static void bluetooth_free_lines(BluetoothLine *line) {
     while (line) { BluetoothLine *next = line->next; free(line->text); free(line); line = next; }
@@ -53,6 +63,13 @@ static void bluetooth_receive(BluetoothCommand *command, xpc_object_t message) {
     pthread_mutex_lock(&command->lock);
     if (type == XPC_TYPE_ERROR) {
         command->failed = command->done = true;
+    } else if (xpc_dictionary_get_uint64(message, "version") == 1) {
+        BluetoothMessage *item = command->messageCount < 256 ? calloc(1, sizeof *item) : NULL;
+        if (item) {
+            item->message = xpc_retain(message);
+            if (command->messageTail) command->messageTail->next = item; else command->messages = item;
+            command->messageTail = item; command->messageCount++;
+        } else command->failed = command->done = true;
     } else {
         const char *text = xpc_dictionary_get_string(message, "line");
         if (text) {
@@ -81,6 +98,7 @@ static void bluetooth_close_command(void) {
     dispatch_sync(command->queue, ^{});
     xpc_release(command->connection);
     bluetooth_free_lines(command->head);
+    bluetooth_free_messages(command->messages);
     pthread_mutex_destroy(&command->lock);
     dispatch_release(command->invalidated);
     dispatch_release(command->queue);
@@ -122,6 +140,8 @@ static void bluetooth_report_state(TKPBluetoothState state) {
     if (bluetooth_handler.stateChanged) bluetooth_handler.stateChanged(bluetooth_handler.context, state);
 }
 
+#include "bluetooth_native.inc"
+
 static void bluetooth_discovered(const char *line) {
     char identifier[32];
     int rssi, nameOffset = 0;
@@ -143,7 +163,6 @@ static void bluetooth_discovered(const char *line) {
 
 static void bluetooth_tick(void *context) {
     (void)context;
-    if (geteuid() != 0) { bluetooth_report_state(kTKPBluetoothStateUnauthorized); return; }
     if (!bluetooth_command) {
         if (backend->monotonicTime() < bluetooth_next_command) return;
         if (!bluetooth_begin_command(bluetooth_scanning)) {
@@ -157,11 +176,27 @@ static void bluetooth_tick(void *context) {
     pthread_mutex_lock(&command->lock);
     BluetoothLine *lines = command->head;
     command->head = command->tail = NULL;
+    BluetoothMessage *messages = command->messages;
+    command->messages = command->messageTail = NULL;
+    command->messageCount = 0;
     bool failed = command->failed;
     bool timedOut = !command->done && backend->monotonicTime() >= command->deadline;
     bool done = command->done || timedOut;
     pthread_mutex_unlock(&command->lock);
     uint64_t generation = bluetooth_generation;
+    for (BluetoothMessage *message = messages; message && generation == bluetooth_generation; message = message->next) native_message(message->message);
+    bluetooth_free_messages(messages);
+    if (generation != bluetooth_generation) { bluetooth_free_lines(lines); return; }
+    if (bluetooth_native) {
+        bluetooth_free_lines(lines);
+        if (!failed) { native_expire(); return; }
+        native_lost();
+        if (generation != bluetooth_generation) return;
+        bluetooth_close_command();
+        bluetooth_next_command = backend->monotonicTime() + 3;
+        bluetooth_report_state(kTKPBluetoothStateUnsupported);
+        return;
+    }
     TKPBluetoothState state = bluetooth_state_value;
     for (BluetoothLine *line = lines; line && generation == bluetooth_generation; line = line->next) {
         if (strncmp(line->text, "error:", 6) == 0) {
@@ -180,21 +215,28 @@ static void bluetooth_tick(void *context) {
         bluetooth_close_command();
         bluetooth_next_command = backend->monotonicTime() + (bluetooth_scanning ? 0.25 : 5);
     }
-    if (failed || timedOut) state = kTKPBluetoothStateUnsupported;
+    if (failed || timedOut) state = geteuid() == 0 ? kTKPBluetoothStateUnsupported : kTKPBluetoothStateUnauthorized;
     bluetooth_report_state(state);
 }
 
 static void bluetooth_stop_scan(void) {
-    bluetooth_generation++;
     bluetooth_scanning = false;
+    if (bluetooth_native) { native_send(CFSTR("stopScan"), NULL, NativeIgnore, 0, NULL, NULL, false); return; }
+    bluetooth_generation++;
     bluetooth_clear_seen();
     if (bluetooth_command && bluetooth_command->scan) bluetooth_close_command();
     bluetooth_next_command = backend->monotonicTime() + 3;
 }
 
 static TKPStatus bluetooth_start_scan(const char *const *services, size_t count, bool duplicates) {
+    if (bluetooth_native) {
+        if (bluetooth_state_value != kTKPBluetoothStatePoweredOn) return kTKPStatusUnavailable;
+        TKPStatus status = native_scan(services, count, duplicates);
+        if (status == kTKPStatusSuccess) bluetooth_scanning = true;
+        return status;
+    }
     (void)services;
-    /* The daemon filters duplicates and sends no raw advertisements or UUIDs. */
+    /* The legacy daemon filters duplicates and sends no raw advertisements or UUIDs. */
     if (count || duplicates) return kTKPStatusUnsupported;
     if (geteuid() != 0 || bluetooth_state_value != kTKPBluetoothStatePoweredOn || !bluetooth_timer)
         return kTKPStatusUnavailable;
@@ -205,52 +247,125 @@ static TKPStatus bluetooth_start_scan(const char *const *services, size_t count,
 }
 
 static void bluetooth_reset(void) {
+    bluetooth_generation++;
     bluetooth_stop_scan();
+    native_clear();
     bluetooth_close_command();
     if (bluetooth_timer) { backend->timerCancel(bluetooth_timer); bluetooth_timer = NULL; }
     memset(&bluetooth_handler, 0, sizeof bluetooth_handler);
+    memset(&native_server_handler, 0, sizeof native_server_handler);
     bluetooth_state_value = kTKPBluetoothStateUnknown;
 }
 
-static void bluetooth_set_handler(const TKPBluetoothHandler *handler) {
-    bluetooth_reset();
-    if (!darwin_started || !handler || handler->size < offsetof(TKPBluetoothHandler, stateChanged)) return;
-    memcpy(&bluetooth_handler, handler, handler->size < sizeof bluetooth_handler ? handler->size : sizeof bluetooth_handler);
+static void bluetooth_ensure_timer(void) {
+    if (bluetooth_timer || !darwin_started) return;
     bluetooth_next_command = backend->monotonicTime();
     backend->timerCreate(0.05, true, bluetooth_tick, NULL, &bluetooth_timer);
 }
+static void bluetooth_set_handler(const TKPBluetoothHandler *handler) {
+    if (!native_server_handler.size) bluetooth_reset();
+    else {
+        bluetooth_stop_scan();
+        for (NativeDevice *device = native_devices; device; device = device->next)
+            if (device->central) native_disconnect(device->identifier);
+        memset(&bluetooth_handler, 0, sizeof bluetooth_handler);
+    }
+    if (!darwin_started || !handler || handler->size < offsetof(TKPBluetoothHandler, stateChanged)) return;
+    memcpy(&bluetooth_handler, handler, handler->size < sizeof bluetooth_handler ? handler->size : sizeof bluetooth_handler);
+    bluetooth_ensure_timer();
+    if (bluetooth_state_value != kTKPBluetoothStateUnknown && bluetooth_handler.stateChanged)
+        bluetooth_handler.stateChanged(bluetooth_handler.context, bluetooth_state_value);
+}
 
 static TKPBluetoothState bluetooth_state(void) {
-    return geteuid() != 0 ? kTKPBluetoothStateUnauthorized : bluetooth_state_value;
+    return !bluetooth_native && geteuid() != 0 ? kTKPBluetoothStateUnauthorized : bluetooth_state_value;
 }
 
-/* Pairing in pdbluetoothd is restricted to system HID devices. Mapping that
- * command to a generic LE connection would give consumers false success.
- * The current Swift consumer calls the central entries directly, so these
- * return Unsupported instead of exposing null function pointers. */
-static TKPStatus bluetooth_unsupported_device(uint64_t request, const char *device) {
-    (void)request; (void)device; return kTKPStatusUnsupported;
+static TKPStatus bluetooth_connect(uint64_t request, const char *device) {
+    return bluetooth_native ? native_connect(request, device) : kTKPStatusUnsupported;
 }
-static TKPStatus bluetooth_unsupported_attribute(uint64_t request, const char *device, const char *attribute) {
-    (void)request; (void)device; (void)attribute; return kTKPStatusUnsupported;
+static TKPStatus bluetooth_services(uint64_t request, const char *device) {
+    return bluetooth_native ? native_discover(request, device, NULL) : kTKPStatusUnsupported;
 }
-static void bluetooth_disconnect(const char *device) { (void)device; }
-static size_t bluetooth_maximum_write(const char *device) { (void)device; return 0; }
+static TKPStatus bluetooth_characteristics(uint64_t request, const char *device, const char *service) {
+    return bluetooth_native ? native_discover(request, device, service) : kTKPStatusUnsupported;
+}
+static TKPStatus bluetooth_read(uint64_t request, const char *device, const char *characteristic) {
+    return bluetooth_native ? native_attribute(request, device, characteristic, NativeRead, NULL, 0, false) : kTKPStatusUnsupported;
+}
+static void bluetooth_disconnect(const char *device) { if (bluetooth_native) native_disconnect(device); }
+static size_t bluetooth_maximum_write(const char *identifier) {
+    NativeDevice *device = native_find(identifier);
+    return device && device->mtu >= 3 ? device->mtu - 3 : 0;
+}
 static TKPStatus bluetooth_write(uint64_t request, const char *device, const char *characteristic,
                                  const uint8_t *value, size_t length, bool response) {
-    (void)value; (void)length; (void)response;
-    return bluetooth_unsupported_attribute(request, device, characteristic);
+    return bluetooth_native ? native_attribute(request, device, characteristic, NativeWrite, value, length, response) : kTKPStatusUnsupported;
 }
 static TKPStatus bluetooth_notifications(const char *device, const char *characteristic, bool enabled) {
-    (void)enabled; return bluetooth_unsupported_attribute(0, device, characteristic);
+    return bluetooth_native ? native_attribute(0, device, characteristic, NativeDescriptors, NULL, 0, enabled) : kTKPStatusUnsupported;
 }
 
+static void bluetooth_set_server_handler(const TKPBluetoothServerHandler *handler) {
+    if (!handler || handler->size < offsetof(TKPBluetoothServerHandler, read)) {
+        if (bluetooth_native) { native_send(CFSTR("stopAdvertising"), NULL, NativeIgnore, 0, NULL, NULL, false); native_unpublish(); }
+        memset(&native_server_handler, 0, sizeof native_server_handler);
+        if (!bluetooth_handler.size) bluetooth_reset();
+        return;
+    }
+    if (!darwin_started) return;
+    memcpy(&native_server_handler, handler, handler->size < sizeof native_server_handler ? handler->size : sizeof native_server_handler);
+    bluetooth_ensure_timer();
+}
+/* Version 1 clients expect publication to finish before advertising. Consume
+ * only the publication replies here; other events stay queued for the pump. */
+static BluetoothMessage *bluetooth_publication_reply(void) {
+    BluetoothCommand *command = bluetooth_command;
+    if (!command) return NULL;
+    pthread_mutex_lock(&command->lock);
+    BluetoothMessage **slot = &command->messages, *previous = NULL;
+    while (*slot) {
+        uint64_t id = xpc_dictionary_get_uint64((*slot)->message, "request");
+        NativeRequest *request = native_requests;
+        while (request && request->id != id) request = request->next;
+        if (request && request->operation == NativePublish) break;
+        previous = *slot; slot = &(*slot)->next;
+    }
+    BluetoothMessage *result = *slot;
+    if (result) {
+        *slot = result->next;
+        if (command->messageTail == result) command->messageTail = previous;
+        command->messageCount--; result->next = NULL;
+    }
+    pthread_mutex_unlock(&command->lock);
+    return result;
+}
+static TKPStatus bluetooth_publish(const TKPGATTService *services, size_t count) {
+    TKPStatus status = native_publish(0, services, count);
+    if (status != kTKPStatusSuccess) return status;
+    struct timespec start, now;
+    clock_gettime(CLOCK_MONOTONIC, &start);
+    while (native_publish_pending && bluetooth_command) {
+        BluetoothMessage *reply = bluetooth_publication_reply();
+        if (reply) { native_message(reply->message); bluetooth_free_messages(reply); continue; }
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        if (now.tv_sec - start.tv_sec >= 5) { native_unpublish(); return kTKPStatusUnavailable; }
+        usleep(1000);
+    }
+    return native_publish_failed ? kTKPStatusUnavailable : kTKPStatusSuccess;
+}
+static TKPStatus bluetooth_publish_async(uint64_t token, const TKPGATTService *services, size_t count) { return native_publish(token, services, count); }
+static void bluetooth_stop_advertising(void) { if (bluetooth_native) native_send(CFSTR("stopAdvertising"), NULL, NativeIgnore, 0, NULL, NULL, false); }
+
 static const TKPBluetoothInterface darwin_bluetooth = {
-    .size = sizeof(TKPBluetoothInterface), .version = kTKPBluetoothVersion,
+    .size = sizeof(TKPBluetoothInterface), .version = kTKPBluetoothPublishVersion,
     .setHandler = bluetooth_set_handler, .state = bluetooth_state,
     .startScan = bluetooth_start_scan, .stopScan = bluetooth_stop_scan,
-    .connect = bluetooth_unsupported_device, .disconnect = bluetooth_disconnect,
-    .maximumWriteLength = bluetooth_maximum_write, .discoverServices = bluetooth_unsupported_device,
-    .discoverCharacteristics = bluetooth_unsupported_attribute, .read = bluetooth_unsupported_attribute,
+    .connect = bluetooth_connect, .disconnect = bluetooth_disconnect,
+    .maximumWriteLength = bluetooth_maximum_write, .discoverServices = bluetooth_services,
+    .discoverCharacteristics = bluetooth_characteristics, .read = bluetooth_read,
     .write = bluetooth_write, .setNotifications = bluetooth_notifications,
+    .setServerHandler = bluetooth_set_server_handler, .publishServices = bluetooth_publish,
+    .unpublishServices = native_unpublish, .startAdvertising = native_advertise, .stopAdvertising = bluetooth_stop_advertising,
+    .notify = native_notify, .publishServicesAsync = bluetooth_publish_async,
 };
