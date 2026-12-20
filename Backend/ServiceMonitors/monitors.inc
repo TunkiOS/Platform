@@ -1,6 +1,16 @@
 /* An authorized desktop service owns native output identities and its
  * configuration serial. Map both to PAL handles shared with SDL windows. */
-static TKPBackendMonitorProvider service_monitor_provider;
+static TKPBackendMonitorProvider service_monitor_providers[4];
+static size_t service_monitor_provider_count;
+static const TKPBackendMonitorProvider *service_monitor_provider;
+
+static void service_monitor_register(const TKPBackendMonitorProvider *provider) {
+    if (!provider || !provider->read || !provider->destroy) return;
+    for (size_t i = 0; i < service_monitor_provider_count; ++i)
+        if (service_monitor_providers[i].read == provider->read) return;
+    if (service_monitor_provider_count < sizeof service_monitor_providers / sizeof *service_monitor_providers)
+        service_monitor_providers[service_monitor_provider_count++] = *provider;
+}
 static const TKPMonitorSnapshot *service_native;
 static TKPMonitorInfo *service_monitors;
 static size_t service_monitor_count;
@@ -15,8 +25,8 @@ static void service_monitor_dispose(TKPMonitorInfo *entries, size_t count) {
     free(entries);
 }
 static void service_monitor_clear(void) {
-    if (service_native && service_monitor_provider.destroy)
-        service_monitor_provider.destroy(service_native);
+    if (service_native && service_monitor_provider)
+        service_monitor_provider->destroy(service_native);
     service_native = NULL;
     service_monitor_dispose(service_monitors, service_monitor_count);
     service_monitors = NULL;
@@ -52,24 +62,39 @@ static void service_monitor_reissue_modes(void) {
     }
 }
 static bool service_monitor_refresh(bool *changed) {
-    if (!service_monitor_provider.read || !service_monitor_provider.destroy)
-        return false;
+    if (!service_monitor_provider_count) return false;
     service_monitor_due = now_seconds() + (service_native ? 0.5 : 2);
     const TKPMonitorSnapshot *native = NULL;
-    if (service_monitor_provider.read(&native) != kTKPStatusSuccess || !native) {
+    const TKPBackendMonitorProvider *failed = NULL;
+    if (service_monitor_provider &&
+        (service_monitor_provider->read(&native) != kTKPStatusSuccess || !native)) {
+        failed = service_monitor_provider;
         if (service_native) {
             service_monitor_clear();
             *changed = true;
         }
-        return false;
+        service_monitor_provider = NULL;
+        native = NULL;
     }
+    if (!service_monitor_provider) {
+        for (size_t i = 0; i < service_monitor_provider_count; ++i) {
+            const TKPBackendMonitorProvider *candidate = &service_monitor_providers[i];
+            if (candidate == failed) continue;
+            if (candidate->read(&native) == kTKPStatusSuccess && native) {
+                service_monitor_provider = candidate;
+                break;
+            }
+            native = NULL;
+        }
+    }
+    if (!service_monitor_provider || !native) return false;
     if (service_native && service_native->revision == native->revision) {
-        service_monitor_provider.destroy(native);
+        service_monitor_provider->destroy(native);
         return true;
     }
     TKPMonitorInfo *entries = calloc(native->count, sizeof *entries);
     if (native->count && !entries) {
-        service_monitor_provider.destroy(native);
+        service_monitor_provider->destroy(native);
         return false;
     }
     for (size_t i = 0; i < native->count; ++i) {
@@ -95,7 +120,7 @@ static bool service_monitor_refresh(bool *changed) {
         }
         if ((source->name && !entry->name) || (source->modeCount && !entry->modes)) {
             service_monitor_dispose(entries, native->count);
-            service_monitor_provider.destroy(native);
+            service_monitor_provider->destroy(native);
             return false;
         }
     }
@@ -149,7 +174,7 @@ static TKPMonitorModeID service_monitor_mode(TKPMonitorID monitor, TKPMonitorMod
     return 0;
 }
 static TKPMonitorResult service_monitor_configure(const TKPMonitorRequest *request, uint64_t *transaction) {
-    if (!service_native || !service_monitor_provider.configure)
+    if (!service_native || !service_monitor_provider->configure)
         return kTKPMonitorResultUnsupported;
     TKPMonitorRequest native_request = *request;
     native_request.revision = service_native->revision;
@@ -176,14 +201,14 @@ static TKPMonitorResult service_monitor_configure(const TKPMonitorRequest *reque
         }
         items[i].monitor = service_native->monitors[index].identifier;
     }
-    result = service_monitor_provider.configure(&native_request, transaction);
+    result = service_monitor_provider->configure(&native_request, transaction);
 finish:
     free(items);
     service_monitor_publish();
     return result;
 }
 static void service_monitor_poll(void) {
-    if (service_monitor_provider.read && now_seconds() >= service_monitor_due) {
+    if (service_monitor_provider_count && now_seconds() >= service_monitor_due) {
         service_monitor_due = now_seconds() + 2;
         const char *driver = SDL_GetCurrentVideoDriver();
         if (driver && !strcmp(driver, "wayland"))
@@ -191,8 +216,9 @@ static void service_monitor_poll(void) {
     }
 }
 static void service_monitor_shutdown(void) {
-    if (service_monitor_provider.shutdown)
-        service_monitor_provider.shutdown();
     service_monitor_clear();
+    service_monitor_provider = NULL;
+    for (size_t i = 0; i < service_monitor_provider_count; ++i)
+        if (service_monitor_providers[i].shutdown) service_monitor_providers[i].shutdown();
     service_monitor_due = 0;
 }
