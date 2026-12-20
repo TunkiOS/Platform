@@ -76,27 +76,52 @@ static void monitor_destroy_snapshot(const TKPMonitorSnapshot *snapshot) { free(
 
 typedef struct monitor_task {
     uint64_t request;
-    TKPMonitorResult result;
-    uint64_t revision;
+    bool canceled;
+    TKPMonitorRequest configuration;
     TKPMonitorCompletion complete;
     void *context;
     struct monitor_task *next;
+    TKPMonitorConfiguration items[];
 } monitor_task;
 static monitor_task *monitor_tasks;
+
+#ifdef TKP_NATIVE_MONITOR_CONFIGURATION
+static TKPMonitorResult desktop_monitor_configure(const TKPMonitorRequest *configuration, uint64_t *transaction);
+#endif
+
+static TKPMonitorResult monitor_execute(const TKPMonitorRequest *configuration, uint64_t *transaction) {
+    if (configuration->revision != posix_topology_revision)
+        return kTKPMonitorResultStale;
+    for (size_t i = 0; i < configuration->configurationCount; ++i) {
+        const TKPMonitorConfiguration *item = &configuration->configurations[i];
+        if (!monitor_known(item->monitor) ||
+            ((item->changes & kTKPMonitorCapabilityConfigureMode) && !monitor_mode_known(item->monitor, item->mode)) ||
+            ((item->changes & kTKPMonitorCapabilityConfigureMirror) && item->mirrorSource && !monitor_known(item->mirrorSource)))
+            return kTKPMonitorResultStale;
+    }
+    if (configuration->operation == kTKPMonitorOperationValidate && !configuration->configurationCount)
+        return kTKPMonitorResultSuccess;
+#ifdef TKP_NATIVE_MONITOR_CONFIGURATION
+    return desktop_monitor_configure(configuration, transaction);
+#else
+    (void)transaction;
+    return kTKPMonitorResultUnsupported;
+#endif
+}
 
 static void monitor_finish(void *context) {
     monitor_task *task = context;
     for (monitor_task **link = &monitor_tasks; *link; link = &(*link)->next) {
         if (*link == task) { *link = task->next; break; }
     }
+    uint64_t transaction = 0;
+    TKPMonitorResult result = task->canceled ? kTKPMonitorResultCanceled : monitor_execute(&task->configuration, &transaction);
     const TKPMonitorSnapshot *actual = NULL;
     TKPStatus snapshot_status = monitor_copy_snapshot(&actual);
-    if (snapshot_status != kTKPStatusSuccess && task->result == kTKPMonitorResultSuccess)
-        task->result = kTKPMonitorResultFailed;
-    if (task->result != kTKPMonitorResultCanceled && task->revision != posix_topology_revision)
-        task->result = kTKPMonitorResultStale;
+    if (snapshot_status != kTKPStatusSuccess && result == kTKPMonitorResultSuccess)
+        result = kTKPMonitorResultFailed;
     TKPMonitorReply reply = {
-        .size = sizeof reply, .result = task->result, .actual = actual,
+        .size = sizeof reply, .result = result, .transaction = transaction, .actual = actual,
     };
     task->complete(task->context, task->request, &reply);
     monitor_destroy_snapshot(actual);
@@ -107,11 +132,17 @@ static TKPStatus monitor_configure(uint64_t request, const TKPMonitorRequest *co
     if (!started) return kTKPStatusUnavailable;
     if (!configuration || configuration->size < sizeof *configuration || !complete ||
         (unsigned)configuration->operation > kTKPMonitorOperationRollback ||
-        (configuration->configurationCount && !configuration->configurations)) return kTKPStatusInvalid;
+        (configuration->configurationCount && !configuration->configurations) ||
+        !isfinite(configuration->confirmationDuration) || configuration->confirmationDuration < 0 ||
+        configuration->configurationCount > (SIZE_MAX - sizeof(monitor_task)) / sizeof(TKPMonitorConfiguration))
+        return kTKPStatusInvalid;
 #ifndef TKP_NATIVE_DESKTOP
     if (configuration->configurationCount > 1) return kTKPStatusInvalid;
 #endif
-    bool stale = configuration->revision != posix_topology_revision;
+    bool terminal = configuration->operation == kTKPMonitorOperationConfirm ||
+                    configuration->operation == kTKPMonitorOperationRollback;
+    if (terminal ? (!configuration->transaction || configuration->configurationCount) : configuration->transaction != 0)
+        return kTKPStatusInvalid;
     for (size_t i = 0; i < configuration->configurationCount; ++i) {
         const TKPMonitorConfiguration *item = &configuration->configurations[i];
         const TKPMonitorCapabilities valid_changes =
@@ -119,27 +150,27 @@ static TKPStatus monitor_configure(uint64_t request, const TKPMonitorRequest *co
             kTKPMonitorCapabilityConfigureScale | kTKPMonitorCapabilityConfigureRotation |
             kTKPMonitorCapabilityConfigurePrimary | kTKPMonitorCapabilityConfigureEnabled |
             kTKPMonitorCapabilityConfigureMirror;
-        if (item->size < sizeof *item || !item->monitor || !item->changes || (item->changes & ~valid_changes))
+        if (item->size < sizeof *item || !item->monitor || !item->changes || (item->changes & ~valid_changes) ||
+            ((item->changes & kTKPMonitorCapabilityConfigurePosition) &&
+                (!isfinite(item->position.x) || !isfinite(item->position.y))) ||
+            ((item->changes & kTKPMonitorCapabilityConfigureScale) && (!isfinite(item->scale) || item->scale <= 0)) ||
+            ((item->changes & kTKPMonitorCapabilityConfigureRotation) && (unsigned)item->rotation > kTKPMonitorRotationFlipped270) ||
+            ((item->changes & kTKPMonitorCapabilityConfigureMirror) && item->monitor == item->mirrorSource))
             return kTKPStatusInvalid;
-        if (!monitor_known(item->monitor) ||
-            ((item->changes & kTKPMonitorCapabilityConfigureMode) && !monitor_mode_known(item->monitor, item->mode)))
-            stale = true;
         for (size_t j = 0; j < i; ++j)
             if (configuration->configurations[j].monitor == item->monitor) return kTKPStatusInvalid;
     }
     for (monitor_task *task = monitor_tasks; task; task = task->next)
         if (task->request == request) return kTKPStatusInvalid;
-    /* Discovery-only providers report actual state and reject global changes. */
-    monitor_task *task = calloc(1, sizeof *task);
+    monitor_task *task = calloc(1, sizeof *task + configuration->configurationCount * sizeof *task->items);
     if (!task) return kTKPStatusNoMemory;
     task->request = request;
     task->complete = complete;
     task->context = context;
-    task->revision = configuration->revision;
-    if (stale) task->result = kTKPMonitorResultStale;
-    else if (configuration->operation == kTKPMonitorOperationValidate && !configuration->configurationCount)
-        task->result = kTKPMonitorResultSuccess;
-    else task->result = kTKPMonitorResultUnsupported;
+    task->configuration = *configuration;
+    if (configuration->configurationCount)
+        memcpy(task->items, configuration->configurations, configuration->configurationCount * sizeof *task->items);
+    task->configuration.configurations = task->items;
     TKPStatus status = posix_queue_callback(monitor_finish, task, free);
     if (status != kTKPStatusSuccess) { free(task); return status; }
     task->next = monitor_tasks;
@@ -149,7 +180,7 @@ static TKPStatus monitor_configure(uint64_t request, const TKPMonitorRequest *co
 
 static void monitor_cancel(uint64_t request) {
     for (monitor_task *task = monitor_tasks; task; task = task->next)
-        if (task->request == request) { task->result = kTKPMonitorResultCanceled; return; }
+        if (task->request == request) { task->canceled = true; return; }
 }
 
 static const TKPMonitorsInterface monitors_interface = {
