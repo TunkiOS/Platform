@@ -69,7 +69,7 @@ let package = Package(
         .package(url: "https://github.com/PureSwift/Bluetooth.git", from: "8.2.2", traits: ["DisableCoreBluetoothInterop"]),
         .package(url: "https://github.com/PureSwift/DBus.git", from: "0.3.3"),
         .package(url: "https://github.com/PureSwift/SQLite.git", exact: "0.2.3"),
-        .package(url: "https://github.com/PureSwift/swift-jpeg.git", revision: "b883b798fe0e87efd5b7ecb8661b738af6eaed2a"),
+        .package(url: "https://github.com/PureSwift/swift-jpeg.git", exact: "0.1.1"),
     ],
     targets: [
         .target(
@@ -91,7 +91,7 @@ let package = Package(
             cSettings: [.headerSearchPath("../include"), .unsafeFlags(["-fvisibility=hidden"])]
         ),
         .systemLibrary(
-            name: "CSDL3",
+            name: "CTKPSDL3",
             path: "Backend/CSDL3",
             pkgConfig: "sdl3",
             providers: [.apt(["libsdl3-dev"]), .brew(["sdl3"])]
@@ -100,7 +100,7 @@ let package = Package(
                        providers: [.apt(["libxrandr-dev", "libx11-dev"])]),
         .target(
             name: "TKPBackendCore",
-            dependencies: ["CTKP", .target(name: "CSDL3", condition: .when(traits: ["SDL"])),
+            dependencies: ["CTKP", .target(name: "CTKPSDL3", condition: .when(traits: ["SDL"])),
                            .target(name: "CXRandR", condition: .when(platforms: [.linux], traits: ["XRandR"])),
                            .target(name: "CWayland", condition: .when(platforms: [.linux], traits: ["WaylandOutputManagement"]))],
             path: "Backend/Core",
@@ -161,7 +161,7 @@ let package = Package(
         ),
         .target(
             name: "TKPFileCatalog",
-            dependencies: ["CTKP", .target(name: "TKPFileMedia", condition: .when(traits: ["MediaLibrary"])), .target(name: "TKPFileOS", condition: .when(traits: ["FileAccess"])), .target(name: "CSDL3", condition: .when(platforms: [.linux], traits: ["SDL"])), .product(name: "SQLite", package: "SQLite", condition: .when(traits: ["FileAccess"])), .product(name: "JPEG", package: "swift-jpeg", condition: .when(traits: ["MediaJPEG"]))],
+            dependencies: ["CTKP", .target(name: "TKPFileMedia", condition: .when(traits: ["MediaLibrary"])), .target(name: "TKPFileOS", condition: .when(traits: ["FileAccess"])), .target(name: "CTKPSDL3", condition: .when(platforms: [.linux], traits: ["SDL"])), .product(name: "SQLite", package: "SQLite", condition: .when(traits: ["FileAccess"])), .product(name: "JPEG", package: "swift-jpeg", condition: .when(traits: ["MediaJPEG"]))],
             path: "Backend/FileCatalog"
         ),
         .systemLibrary(name: "CQt6Screen", path: "Backend/CQt6Screen", pkgConfig: "Qt6Gui",
