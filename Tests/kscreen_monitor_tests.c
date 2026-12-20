@@ -148,9 +148,24 @@ int main(int argc, char **argv) {
     fprintf(stderr, "mirrored source=%llu position=%.0f,%.0f\n", (unsigned long long)actual->mirrorSource,
             actual->bounds.origin.x, actual->bounds.origin.y);
     CHECK(actual->mirrorSource == firstId);
-    mirror.changes |= kTKPMonitorCapabilityConfigurePosition;
+    // KWin can mirror outputs with different aspect ratios through a centered
+    // shared viewport. Rotate the destination and verify the actual geometry.
+    mirror.changes |= kTKPMonitorCapabilityConfigureRotation;
+    mirror.rotation = kTKPMonitorRotation90;
+    request.revision = after->revision;
+    CHECK(configure(&request) == kTKPMonitorResultSuccess);
+    monitors->destroySnapshot(after);
+    after = snapshot();
+    actual = find(after, secondId);
+    const TKPMonitorInfo *source = find(after, firstId);
+    CHECK(actual->mirrorSource == firstId && actual->rotation == kTKPMonitorRotation90);
+    CHECK(actual->bounds.size.width < source->bounds.size.width &&
+          actual->bounds.size.height <= source->bounds.size.height);
+    mirror.changes |= kTKPMonitorCapabilityConfigurePosition | kTKPMonitorCapabilityConfigureScale;
     mirror.mirrorSource = 0;
     mirror.position = second->bounds.origin;
+    mirror.rotation = second->rotation;
+    mirror.scale = second->scale;
     request.revision = after->revision;
     CHECK(configure(&request) == kTKPMonitorResultSuccess);
     monitors->destroySnapshot(after);
