@@ -83,7 +83,7 @@ set(CMAKE_C_EXTENSIONS ON)
 
 set(_tkp_headers
   include/TKP.h include/TKPAccessibility.h include/TKPAudio.h include/TKPBluetooth.h
-  include/TKPDesktop.h include/TKPDisplay.h include/TKPMonitors.h include/TKPScenes.h include/TKPInput.h include/TKPLoader.h
+  include/TKPDesktop.h include/TKPDisplay.h include/TKPMetal.h include/TKPMonitors.h include/TKPScenes.h include/TKPInput.h include/TKPLoader.h
   include/TKPLocation.h include/TKPFiles.h include/TKPMedia.h include/TKPMediaLibrary.h include/TKPLog.h include/TKPMIDI.h include/TKPNetwork.h include/TKPPermissions.h include/TKPSecrets.h
   include/TKPStorage.h include/TKPWiFi.h include/TKPWindowing.h)
 
@@ -323,6 +323,9 @@ if(TKP_BUILD_TESTS)
   add_executable(tkp_tests Tests/tkp_tests.c)
   target_link_libraries(tkp_tests PRIVATE TKPPOSIX Threads::Threads)
   add_test(NAME tkp_tests COMMAND tkp_tests)
+  add_executable(tkp_metal_tests Tests/metal_tests.c)
+  target_link_libraries(tkp_metal_tests PRIVATE TKPPOSIX Threads::Threads ${CMAKE_DL_LIBS})
+  add_test(NAME tkp_metal_tests COMMAND tkp_metal_tests)
 
   add_executable(tkp_scenes_tests Tests/scenes_tests.c)
   target_link_libraries(tkp_scenes_tests PRIVATE TKPPOSIX Threads::Threads)
