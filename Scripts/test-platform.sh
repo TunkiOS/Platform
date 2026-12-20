@@ -15,6 +15,8 @@ Darwin) swift_suffix=dylib; rpath=(-Xlinker -rpath -Xlinker "$PWD/$out"); extra=
 esac
 "$cc" -Wall -Wextra -Iinclude Posix/tkp_posix.c Posix/tkp_midi_alsa.c Posix/tkp_log.c Tests/tkp_tests.c -o "$out/tkp_tests" ${extra[@]+"${extra[@]}"}
 "$out/tkp_tests"
+"$cc" -Wall -Wextra -Iinclude Posix/tkp_posix.c Posix/tkp_midi_alsa.c Posix/tkp_log.c Tests/scenes_tests.c -o "$out/tkp_scenes_tests" ${extra[@]+"${extra[@]}"}
+"$out/tkp_scenes_tests"
 "$cc" -Wall -Wextra -Iinclude Loader/tkp_loader.c Tests/loader_tests.c -o "$out/loader_tests" ${extra[@]+"${extra[@]}"}
 "$out/loader_tests" "$lib"
 if command -v swift >/dev/null; then

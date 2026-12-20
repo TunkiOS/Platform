@@ -11,7 +11,7 @@
 #ifndef TKP_DISPLAY_H
 #define TKP_DISPLAY_H
 
-#include "TKP.h"
+#include "TKPMonitors.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -40,6 +40,11 @@ typedef struct TKPPixelBuffer {
     TKPPixelFormat format;
 } TKPPixelBuffer;
 
+typedef TKP_ENUM(int32_t, TKPDisplayTimingQuality) {
+    kTKPDisplayTimingEstimated = 0,
+    kTKPDisplayTimingNative = 1,
+};
+
 typedef struct TKPDisplayInterface {
     uint32_t size;
     uint32_t version;
@@ -60,6 +65,12 @@ typedef struct TKPDisplayInterface {
     TKPStatus (*present)(TKPWindowRef window, const TKPPixelBuffer *buffer);
     /** Tells the platform the renderer finished drawing to the window's native surface. */
     TKPStatus (*presentSurface)(TKPWindowRef window);
+
+    /** Stable-monitor display link; a disconnected monitor invalidates the link. */
+    TKPStatus (*linkCreateForMonitor)(TKPMonitorID monitor, void (*callback)(void *context, double timestamp, double targetTimestamp), void *context, TKPDisplayLinkRef *link);
+    TKPDisplayTimingQuality (*linkTimingQuality)(TKPDisplayLinkRef link);
+    bool (*linkIsValid)(TKPDisplayLinkRef link);
+
 } TKPDisplayInterface;
 
 #ifdef __cplusplus

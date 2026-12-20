@@ -16,7 +16,7 @@ for target in $targets; do
     if printf '#include "TKP.h"\n#include "TKPBluetooth.h"\n#include "TKPWindowing.h"\n#include "TKPPermissions.h"\n#include "TKPAudio.h"\n' | "$cc" "${flags[@]}" -std=c99 -DTKP_NO_FIXED_ENUMS -x c - 2>/tmp/abi.$$ \
         && "$cc" "${flags[@]}" -std=c11 -DTKP_NO_FIXED_ENUMS Tests/abi_layout.c 2>>/tmp/abi.$$ \
         && "$cc" "${flags[@]}" -std=c11 Tests/abi_layout.c 2>/tmp/abi.$$ \
-        && printf '#include "TKP.h"\n#include "TKPAccessibility.h"\n#include "TKPAudio.h"\n#include "TKPBluetooth.h"\n#include "TKPDesktop.h"\n#include "TKPDisplay.h"\n#include "TKPInput.h"\n#include "TKPLoader.h"\n#include "TKPLocation.h"\n#include "TKPLog.h"\n#include "TKPFiles.h"\n#include "TKPMedia.h"\n#include "TKPMediaLibrary.h"\n#include "TKPMIDI.h"\n#include "TKPNetwork.h"\n#include "TKPPermissions.h"\n#include "TKPSecrets.h"\n#include "TKPStorage.h"\n#include "TKPWiFi.h"\n#include "TKPWindowing.h"\n' \
+        && printf '#include "TKP.h"\n#include "TKPAccessibility.h"\n#include "TKPAudio.h"\n#include "TKPBluetooth.h"\n#include "TKPDesktop.h"\n#include "TKPDisplay.h"\n#include "TKPMonitors.h"\n#include "TKPScenes.h"\n#include "TKPInput.h"\n#include "TKPLoader.h"\n#include "TKPLocation.h"\n#include "TKPLog.h"\n#include "TKPFiles.h"\n#include "TKPMedia.h"\n#include "TKPMediaLibrary.h"\n#include "TKPMIDI.h"\n#include "TKPNetwork.h"\n#include "TKPPermissions.h"\n#include "TKPSecrets.h"\n#include "TKPStorage.h"\n#include "TKPWiFi.h"\n#include "TKPWindowing.h"\n' \
             | "$cc" "${flags[@]}" -x c++ -std=c++17 - 2>>/tmp/abi.$$; then
         echo "ok   $target"
     else

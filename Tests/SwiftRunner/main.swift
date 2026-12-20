@@ -37,6 +37,7 @@ check(ticks == seen, "releasing the timer stops it")
 try! platform.setClipboardText("text")
 check((try! platform.clipboardText()) == "text", "the clipboard round-trips")
 check(platform.supports(.display), "the display extension is there")
+check(platform.supports(.monitors) && platform.supports(.scenes), "separate monitor and scene extensions")
 check(!platform.supports(.wifi) && !platform.supports(.bluetooth), "no radio extensions without a backend")
 var frames = 0
 let link = try! platform.makeDisplayLink(display: 0) { _, target in frames += 1; check(target > 0, "a frame has a target time") }
