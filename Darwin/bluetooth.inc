@@ -23,7 +23,7 @@ typedef struct BluetoothCommand {
     BluetoothLine *head, *tail;
     BluetoothMessage *messages, *messageTail;
     size_t messageCount;
-    bool done, failed, scan;
+    bool done, failed, scan, legacyEndpoint;
     double deadline;
 } BluetoothCommand;
 
@@ -34,6 +34,7 @@ static BluetoothCommand *bluetooth_command;
 static bool bluetooth_scanning;
 static double bluetooth_next_command;
 static uint64_t bluetooth_generation;
+static bool bluetooth_legacy_endpoint;
 
 typedef struct BluetoothSeen {
     struct BluetoothSeen *next;
@@ -111,7 +112,9 @@ static bool bluetooth_begin_command(bool scan) {
     pthread_mutex_init(&command->lock, NULL);
     command->queue = dispatch_queue_create("org.tunki.platform.darwin.bluetooth", DISPATCH_QUEUE_SERIAL);
     command->invalidated = dispatch_semaphore_create(0);
-    command->connection = xpc_connection_create_mach_service("org.puredarwin.bluetoothd", command->queue, 0);
+    command->legacyEndpoint = bluetooth_legacy_endpoint;
+    const char *service = command->legacyEndpoint ? "org.puredarwin.bluetoothd" : "org.pureswift.bluetoothd";
+    command->connection = xpc_connection_create_mach_service(service, command->queue, 0);
     if (!command->connection) {
         pthread_mutex_destroy(&command->lock);
         dispatch_release(command->queue);
@@ -211,6 +214,12 @@ static void bluetooth_tick(void *context) {
     }
     bluetooth_free_lines(lines);
     if (generation != bluetooth_generation) return;
+    if ((failed || timedOut) && !command->legacyEndpoint) {
+        bluetooth_legacy_endpoint = true;
+        bluetooth_close_command();
+        bluetooth_next_command = backend->monotonicTime();
+        return;
+    }
     if (done) {
         bluetooth_close_command();
         bluetooth_next_command = backend->monotonicTime() + (bluetooth_scanning ? 0.25 : 5);
@@ -255,6 +264,7 @@ static void bluetooth_reset(void) {
     memset(&bluetooth_handler, 0, sizeof bluetooth_handler);
     memset(&native_server_handler, 0, sizeof native_server_handler);
     bluetooth_state_value = kTKPBluetoothStateUnknown;
+    bluetooth_legacy_endpoint = false;
 }
 
 static void bluetooth_ensure_timer(void) {
