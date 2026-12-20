@@ -1,5 +1,7 @@
 #if MediaLibrary
 import CTKP
+import TKPFileMedia
+import TKPFileOS
 import Foundation
 #if os(Linux)
 import Glibc
@@ -22,12 +24,57 @@ struct Metadata {
     var created: Double = 0
     var modified: Double = 0
 
+    init() {}
+    init(_ value: TKPMediaMetadata) {
+        fields = value.fields
+        title = string(value.title); artist = string(value.artist); album = string(value.album)
+        albumArtist = string(value.albumArtist); genre = string(value.genre)
+        duration = value.duration; width = value.width; height = value.height
+        track = value.track; disc = value.disc; created = value.createdTime; modified = value.modifiedTime
+    }
+
     func abi(_ memory: ReplyMemory) -> TKPMediaMetadata {
         TKPMediaMetadata(size: UInt32(MemoryLayout<TKPMediaMetadata>.size), fields: fields,
                          title: memory.keep(title), artist: memory.keep(artist), album: memory.keep(album),
                          albumArtist: memory.keep(albumArtist), genre: memory.keep(genre), duration: duration,
                          width: width, height: height, track: track, disc: disc, createdTime: created, modifiedTime: modified)
     }
+}
+
+func probeMetadata(_ descriptor: Descriptor, kind: TKPMediaKinds) -> Metadata {
+    var metadata = Metadata()
+    if TKPFileBirthTime(descriptor.fd, &metadata.created) == 0 { metadata.fields.insert(.created) }
+    if kind == .photo {
+        if let (width, height) = imageDimensions(descriptor) {
+            metadata.fields.insert(.dimensions); metadata.width = width; metadata.height = height
+        }
+    } else {
+        var info = TKPFileMediaInfo()
+        defer { TKPFileMediaInfoClear(&info) }
+        if TKPFileMediaProbe(descriptor.fd, &info) == 0 {
+            metadata.title = string(info.title); metadata.artist = string(info.artist)
+            metadata.album = string(info.album); metadata.albumArtist = string(info.albumArtist); metadata.genre = string(info.genre)
+            if metadata.title != nil { metadata.fields.insert(.title) }
+            if metadata.artist != nil { metadata.fields.insert(.artist) }
+            if metadata.album != nil { metadata.fields.insert(.album) }
+            if metadata.albumArtist != nil { metadata.fields.insert(.albumArtist) }
+            if metadata.genre != nil { metadata.fields.insert(.genre) }
+            if info.duration >= 0 { metadata.duration = info.duration; metadata.fields.insert(.duration) }
+            if info.width > 0 && info.height > 0 { metadata.width = info.width; metadata.height = info.height; metadata.fields.insert(.dimensions) }
+            if info.track > 0 { metadata.track = info.track; metadata.fields.insert(.track) }
+            if info.disc > 0 { metadata.disc = info.disc; metadata.fields.insert(.disc) }
+            if info.artworkLength > 0 { metadata.fields.insert(.artwork) }
+        }
+    }
+    return metadata
+}
+
+func canEditTags(_ mime: String?) -> Bool {
+    #if MediaTags
+    return ["audio/mpeg", "audio/flac", "audio/ogg", "audio/mp4", "audio/wav", "audio/aiff"].contains(mime ?? "")
+    #else
+    return false
+    #endif
 }
 
 func mediaKind(_ mime: String?) -> TKPMediaKinds? {
