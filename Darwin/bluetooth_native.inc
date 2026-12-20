@@ -532,6 +532,16 @@ static void native_event(CFTypeRef payload) {
         if (device) native_drop_device(device, kTKPStatusUnavailable);
         return;
     }
+    fields = native_get(payload, CFSTR("mtuChanged"));
+    if (fields) {
+        NativeDevice *device = native_find_connection(native_get(fields, CFSTR("connection")));
+        int64_t mtu = native_integer(native_get(fields, CFSTR("mtu")), 0);
+        if (device && mtu >= 23 && mtu <= 517) {
+            device->mtu = (size_t)mtu;
+            if (bluetooth_handler.mtuChanged) bluetooth_handler.mtuChanged(bluetooth_handler.context, device->identifier, (uint16_t)mtu);
+        }
+        return;
+    }
     fields = native_get(payload, CFSTR("databaseChanged"));
     if (fields) {
         NativeDevice *device = native_find_connection(native_get(fields, CFSTR("connection")));
