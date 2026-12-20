@@ -1,5 +1,24 @@
 /* SDL display identities belong to the active video session. Copy SDL's
  * enumeration into owned records, never retain its transient mode pointers. */
+#ifdef TKP_XRANDR
+#define TKP_NATIVE_MONITOR_CONFIGURATION
+#include "../XRandR/randr.inc"
+#include "../XRandR/monitors.inc"
+#endif
+#ifdef TKP_WLR
+#ifndef TKP_NATIVE_MONITOR_CONFIGURATION
+#define TKP_NATIVE_MONITOR_CONFIGURATION
+#endif
+#include "../OutputManagement/wlr.inc"
+#endif
+
+#ifdef TKP_SERVICE_MONITORS
+#ifndef TKP_NATIVE_MONITOR_CONFIGURATION
+#define TKP_NATIVE_MONITOR_CONFIGURATION
+#endif
+#include "../ServiceMonitors/monitors.inc"
+#endif
+
 typedef struct sdl_monitor {
     SDL_DisplayID native;
     TKPMonitorInfo info;
@@ -14,7 +33,41 @@ static sdl_monitor *monitor_find(TKPMonitorID identifier) {
         if (sdl_monitors[i].info.identifier == identifier) return &sdl_monitors[i];
     return NULL;
 }
-static bool monitor_known(TKPMonitorID identifier) { return monitor_find(identifier) != NULL; }
+static bool monitor_known(TKPMonitorID identifier) {
+#ifdef TKP_SERVICE_MONITORS
+    if (service_native) return service_monitor_info(identifier) != NULL;
+#endif
+#ifdef TKP_XRANDR
+    if (randr_display) return randr_monitor_by_id(identifier) != NULL;
+#endif
+#ifdef TKP_WLR
+    if (wlr_ready) return wlr_info(identifier) != NULL;
+#endif
+    return monitor_find(identifier) != NULL;
+}
+#if defined(TKP_XRANDR) || defined(TKP_WLR) || defined(TKP_SERVICE_MONITORS)
+static bool monitor_available(TKPMonitorID identifier) {
+#ifdef TKP_SERVICE_MONITORS
+    if (service_native) {
+        TKPMonitorInfo *entry = service_monitor_info(identifier);
+        return entry && entry->enabled;
+    }
+#endif
+#ifdef TKP_XRANDR
+    if (randr_display) {
+        randr_monitor *entry = randr_monitor_by_id(identifier);
+        return entry && entry->info.enabled;
+    }
+#endif
+#ifdef TKP_WLR
+    if (wlr_ready) {
+        TKPMonitorInfo *entry = wlr_info(identifier);
+        return entry && entry->enabled;
+    }
+#endif
+    return monitor_known(identifier);
+}
+#endif
 static TKPMonitorID monitor_from_native(SDL_DisplayID native) {
     for (size_t i = 0; i < sdl_monitor_count; ++i)
         if (sdl_monitors[i].native == native) return sdl_monitors[i].info.identifier;
@@ -57,11 +110,48 @@ static int orientation_angle(SDL_DisplayOrientation orientation) {
 static uint32_t monitor_pixels(int size, float density) {
     return (uint32_t)(size * (density > 0 ? density : 1) + 0.5);
 }
+#ifdef TKP_WLR
+static wlr_head *wlr_sdl_monitor(SDL_DisplayID native) {
+    if (!wlr_ready) return NULL;
+    const char *name = SDL_GetDisplayName(native);
+    SDL_Rect bounds;
+    if (!SDL_GetDisplayBounds(native, &bounds)) return NULL;
+    wlr_head *named = wlr_find_name(name);
+    if (named && named->enabled) return named;
+    wlr_head *match = NULL;
+    size_t matches = 0;
+    for (wlr_head *head = wlr_heads; head; head = head->next) {
+        TKPMonitorInfo *info = wlr_info(head->id);
+        if (!info || !info->enabled || !(info->fields & kTKPMonitorFieldBounds)) continue;
+        if (name && ((head->name && !strcmp(name, head->name)) ||
+            (head->description && !strcmp(name, head->description)))) return head;
+        TKPRect frame = info->bounds;
+        if (bounds.x == frame.origin.x && bounds.y == frame.origin.y &&
+            bounds.w == frame.size.width && bounds.h == frame.size.height) { match = head; ++matches; }
+    }
+    return matches == 1 ? match : NULL;
+}
+#endif
+
 static bool monitor_read(sdl_monitor *record, SDL_DisplayID native) {
     record->native = native;
     TKPMonitorInfo *info = &record->info;
+#ifdef TKP_XRANDR
+    randr_monitor *randr = randr_sdl_monitor(native);
+#endif
     info->size = sizeof *info;
     info->identifier = monitor_from_native(native);
+#ifdef TKP_XRANDR
+    if (randr) info->identifier = randr->info.identifier;
+#endif
+#ifdef TKP_WLR
+    wlr_head *head = wlr_sdl_monitor(native);
+    if (head) info->identifier = head->id;
+#endif
+#ifdef TKP_SERVICE_MONITORS
+    TKPMonitorInfo *service = service_monitor_sdl(native);
+    if (service) info->identifier = service->identifier;
+#endif
     if (!info->identifier) info->identifier = ++next_identity;
     const char *name = SDL_GetDisplayName(native);
     if (name && !(info->name = copy_string(name))) return false;
@@ -157,6 +247,27 @@ static TKPStatus monitors_refresh(SDL_DisplayID removed, bool *changed) {
     sdl_monitor *updated = count ? calloc((size_t)count, sizeof *updated) : NULL;
     if (count && !updated) { SDL_free(ids); return kTKPStatusNoMemory; }
     bool different = (size_t)count != sdl_monitor_count || !posix_topology_revision;
+#ifdef TKP_XRANDR
+    bool native_changed = false;
+    if (randr_refresh_records(&native_changed)) different |= native_changed;
+#endif
+#ifdef TKP_WLR
+    const char *driver = SDL_GetCurrentVideoDriver();
+    if (driver && !strcmp(driver, "wayland")) (void)wlr_connect();
+    bool wlr_changed = wlr_dirty;
+    different |= wlr_changed;
+    wlr_dirty = false;
+#endif
+#ifdef TKP_SERVICE_MONITORS
+    bool service_changed = false;
+    if (service_monitor_driver_available()
+#ifdef TKP_WLR
+        && !wlr_ready
+#endif
+        ) (void)service_monitor_refresh(&service_changed);
+    else if (service_native) { service_monitor_clear(); service_changed = true; }
+    different |= service_changed;
+#endif
     size_t actual = 0;
     for (int i = 0; i < count; ++i) {
         if (ids[i] == removed) continue;
@@ -175,6 +286,18 @@ static TKPStatus monitors_refresh(SDL_DisplayID removed, bool *changed) {
         *changed = false;
         return kTKPStatusSuccess;
     }
+#ifdef TKP_XRANDR
+    if (randr_display && !native_changed) randr_reissue_modes();
+#endif
+#ifdef TKP_WLR
+    if (wlr_ready && !wlr_changed) {
+        wlr_reissue_modes();
+        if (!wlr_update_snapshot()) wlr_ready = false;
+    }
+#endif
+#ifdef TKP_SERVICE_MONITORS
+    if (service_native && !service_changed) service_monitor_reissue_modes();
+#endif
     for (size_t i = 0; i < actual; ++i) {
         TKPMonitorInfo *info = &updated[i].info;
         size_t current = info->currentMode;
@@ -182,6 +305,45 @@ static TKPStatus monitors_refresh(SDL_DisplayID removed, bool *changed) {
         for (size_t j = 0; j < info->modeCount; ++j) {
             TKPMonitorMode *mode = (TKPMonitorMode *)&info->modes[j];
             mode->identifier = ++next_identity;
+#ifdef TKP_XRANDR
+            randr_monitor *entry = randr_monitor_by_id(info->identifier);
+            if (entry) {
+                for (size_t k = 0; k < entry->info.modeCount; ++k) {
+                    const TKPMonitorMode *native_mode = &entry->info.modes[k];
+                    if (mode->width == native_mode->width && mode->height == native_mode->height &&
+                        fabs(mode->refreshRate - native_mode->refreshRate) < 0.1) {
+                        mode->identifier = native_mode->identifier;
+                        break;
+                    }
+                }
+            }
+#endif
+#ifdef TKP_WLR
+            TKPMonitorInfo *head_info = wlr_info(info->identifier);
+            if (head_info) {
+                for (size_t k = 0; k < head_info->modeCount; ++k) {
+                    const TKPMonitorMode *native_mode = &head_info->modes[k];
+                    if (mode->width == native_mode->width && mode->height == native_mode->height &&
+                        fabs(mode->refreshRate - native_mode->refreshRate) < 0.1) {
+                        mode->identifier = native_mode->identifier;
+                        break;
+                    }
+                }
+            }
+#endif
+#ifdef TKP_SERVICE_MONITORS
+            TKPMonitorInfo *service = service_monitor_info(info->identifier);
+            if (service) {
+                for (size_t k = 0; k < service->modeCount; ++k) {
+                    const TKPMonitorMode *native_mode = &service->modes[k];
+                    if (mode->width == native_mode->width && mode->height == native_mode->height &&
+                        fabs(mode->refreshRate - native_mode->refreshRate) < 0.1) {
+                        mode->identifier = native_mode->identifier;
+                        break;
+                    }
+                }
+            }
+#endif
             if (current == j + 1) info->currentMode = mode->identifier;
         }
     }
@@ -216,15 +378,45 @@ static TKPStatus monitor_copy_snapshot(const TKPMonitorSnapshot **out) {
     if (!started) return kTKPStatusUnavailable;
     TKPMonitorSnapshot *snapshot = calloc(1, sizeof *snapshot);
     if (!snapshot) return kTKPStatusNoMemory;
-    TKPMonitorInfo *entries = calloc(sdl_monitor_count, sizeof *entries);
-    if (sdl_monitor_count && !entries) { free(snapshot); return kTKPStatusNoMemory; }
+    size_t count = sdl_monitor_count;
+#ifdef TKP_XRANDR
+    if (randr_display) count = randr_monitor_count;
+#endif
+#ifdef TKP_WLR
+    if (wlr_ready) count = wlr_snapshot_count;
+#endif
+#ifdef TKP_SERVICE_MONITORS
+    if (service_native) count = service_monitor_count;
+#endif
+    TKPMonitorInfo *entries = calloc(count, sizeof *entries);
+    if (count && !entries) { free(snapshot); return kTKPStatusNoMemory; }
     snapshot->size = sizeof *snapshot;
     snapshot->revision = posix_topology_revision;
     snapshot->monitors = entries;
-    snapshot->count = sdl_monitor_count;
-    for (size_t i = 0; i < sdl_monitor_count; ++i) {
-        const TKPMonitorInfo *source = &sdl_monitors[i].info;
+    snapshot->count = count;
+    for (size_t i = 0; i < count; ++i) {
+        const TKPMonitorInfo *source = i < sdl_monitor_count ? &sdl_monitors[i].info : NULL;
+#ifdef TKP_XRANDR
+        if (randr_display) source = &randr_monitors[i].info;
+#endif
+#ifdef TKP_WLR
+        if (wlr_ready) source = &wlr_snapshot_entries[i];
+#endif
+#ifdef TKP_SERVICE_MONITORS
+        if (service_native) source = &service_monitors[i];
+#endif
         entries[i] = *source;
+#if defined(TKP_XRANDR) || defined(TKP_WLR) || defined(TKP_SERVICE_MONITORS)
+        if (source != (i < sdl_monitor_count ? &sdl_monitors[i].info : NULL)) {
+            sdl_monitor *match = monitor_find(source->identifier);
+            if (match) {
+                if (!(entries[i].fields & kTKPMonitorFieldScale)) entries[i].scale = match->info.scale;
+                if (!(entries[i].fields & kTKPMonitorFieldWorkArea)) entries[i].workArea = match->info.workArea;
+                entries[i].fields |= match->info.fields & (kTKPMonitorFieldWorkArea | kTKPMonitorFieldScale);
+                entries[i].capabilities |= match->info.capabilities & kTKPMonitorCapabilityWindowPreference;
+            }
+        }
+#endif
         entries[i].name = source->name ? copy_string(source->name) : NULL;
         entries[i].modes = NULL;
         if (source->modeCount) {
@@ -243,6 +435,15 @@ static TKPStatus monitor_copy_snapshot(const TKPMonitorSnapshot **out) {
 }
 
 static bool monitor_mode_known(TKPMonitorID monitor, TKPMonitorModeID mode) {
+#ifdef TKP_SERVICE_MONITORS
+    if (service_native) return service_monitor_mode(monitor, mode) != 0;
+#endif
+#ifdef TKP_XRANDR
+    if (randr_display) return randr_mode_id(monitor, mode, NULL);
+#endif
+#ifdef TKP_WLR
+    if (wlr_ready) return wlr_find_mode(wlr_find_head(monitor), mode) != NULL;
+#endif
     sdl_monitor *entry = monitor_find(monitor);
     if (!entry) return false;
     for (size_t i = 0; i < entry->info.modeCount; ++i)

@@ -1,0 +1,6 @@
+module CQt6Screen [system] {
+    header "shim.h"
+    link "Qt6DBus"
+    link "KF6Screen"
+    export *
+}

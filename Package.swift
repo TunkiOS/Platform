@@ -43,6 +43,10 @@ let package = Package(
         .trait(name: "MediaTags", description: "Native audio tag editing through TagLib", enabledTraits: ["MediaFFmpeg"]),
         .trait(name: "ChromeOSCrostini", description: "ChromeOS guest file broker", enabledTraits: ["ChromeOS"]),
         .trait(name: "LinuxCore", description: "Linux headless core and POSIX services"),
+        .trait(name: "KScreenMonitorConfiguration", description: "KDE Plasma monitor configuration through libkscreen 6", enabledTraits: ["LinuxCore", "SDL"]),
+        .trait(name: "MutterDisplayConfig", description: "GNOME Mutter display configuration over D-Bus", enabledTraits: ["SDL", "DBus"]),
+        .trait(name: "WaylandOutputManagement", description: "Native Wayland output management protocol"),
+        .trait(name: "XRandR", description: "Native X11 monitor configuration", enabledTraits: ["SDL"]),
         .trait(name: "SDL", description: "Shared native windows, display, audio and input via SDL3"),
         .trait(name: "DBus", description: "Linux-derived platform services via Swift DBus", enabledTraits: ["LinuxCore"]),
         .trait(name: "Android", description: "Android application PAL", enabledTraits: ["AndroidCore", "AndroidWiFi", "AndroidBluetooth", "AndroidMedia", "AndroidServices", "AndroidLibrary"]),
@@ -92,12 +96,21 @@ let package = Package(
             pkgConfig: "sdl3",
             providers: [.apt(["libsdl3-dev"]), .brew(["sdl3"])]
         ),
+        .systemLibrary(name: "CXRandR", path: "Backend/CXRandR", pkgConfig: "xrandr",
+                       providers: [.apt(["libxrandr-dev", "libx11-dev"])]),
         .target(
             name: "TKPBackendCore",
-            dependencies: ["CTKP", .target(name: "CSDL3", condition: .when(traits: ["SDL"]))],
+            dependencies: ["CTKP", .target(name: "CSDL3", condition: .when(traits: ["SDL"])),
+                           .target(name: "CXRandR", condition: .when(platforms: [.linux], traits: ["XRandR"])),
+                           .target(name: "CWayland", condition: .when(platforms: [.linux], traits: ["WaylandOutputManagement"]))],
             path: "Backend/Core",
-            cSettings: [.define("TKP_SDL", .when(traits: ["SDL"]))],
-            linkerSettings: [.linkedLibrary("dl", .when(platforms: [.linux, .android]))]
+            cSettings: [.define("TKP_SDL", .when(traits: ["SDL"])),
+                        .define("TKP_XRANDR", .when(platforms: [.linux], traits: ["XRandR"])),
+                        .define("TKP_WLR", .when(platforms: [.linux], traits: ["WaylandOutputManagement"])),
+                        .define("TKP_SERVICE_MONITORS", .when(platforms: [.linux], traits: ["MutterDisplayConfig"])),
+                        .define("TKP_SERVICE_MONITORS", .when(platforms: [.linux], traits: ["KScreenMonitorConfiguration"]))],
+            linkerSettings: [.linkedLibrary("X11", .when(platforms: [.linux], traits: ["XRandR"])),
+                             .linkedLibrary("dl", .when(platforms: [.linux, .android]))]
         ),
         .systemLibrary(name: "CWayland", path: "Backend/CWayland", pkgConfig: "wayland-client",
                        providers: [.apt(["libwayland-dev"])]),
@@ -108,7 +121,8 @@ let package = Package(
             dependencies: ["CTKP", .target(name: "CWayland", condition: .when(traits: ["DarwinWayland"])),
                            .target(name: "CXKBCommon", condition: .when(traits: ["DarwinWayland"]))],
             path: "Backend/PosixCore",
-            cSettings: [.define("TKP_WAYLAND", .when(traits: ["DarwinWayland"]))],
+            cSettings: [.define("TKP_WAYLAND", .when(traits: ["DarwinWayland"])),
+                        .define("TKP_WLR", .when(traits: ["WaylandOutputManagement"]))],
             linkerSettings: [.linkedLibrary("m", .when(platforms: [.linux], traits: ["DarwinWayland"]))]
         ),
         .target(
@@ -150,6 +164,16 @@ let package = Package(
             dependencies: ["CTKP", .target(name: "TKPFileMedia", condition: .when(traits: ["MediaLibrary"])), .target(name: "TKPFileOS", condition: .when(traits: ["FileAccess"])), .target(name: "CSDL3", condition: .when(platforms: [.linux], traits: ["SDL"])), .product(name: "SQLite", package: "SQLite", condition: .when(traits: ["FileAccess"])), .product(name: "JPEG", package: "swift-jpeg", condition: .when(traits: ["MediaJPEG"]))],
             path: "Backend/FileCatalog"
         ),
+        .systemLibrary(name: "CQt6Screen", path: "Backend/CQt6Screen", pkgConfig: "Qt6Gui",
+                       providers: [.apt(["qt6-base-dev", "libkscreen-dev", "libkscreen-bin", "qt6-wayland"])]),
+        .target(
+            name: "TKPKScreen",
+            dependencies: ["CTKP", "TKPBackendCore", .target(name: "CQt6Screen", condition: .when(platforms: [.linux], traits: ["KScreenMonitorConfiguration"]))],
+            path: "Backend/KScreen",
+            cxxSettings: [.define("TKP_KSCREEN", .when(platforms: [.linux], traits: ["KScreenMonitorConfiguration"]))],
+            linkerSettings: [.linkedLibrary("KF6Screen", .when(platforms: [.linux], traits: ["KScreenMonitorConfiguration"])),
+                             .linkedLibrary("Qt6DBus", .when(platforms: [.linux], traits: ["KScreenMonitorConfiguration"]))]
+        ),
         .target(
             name: "TKPLinuxCore",
             dependencies: ["CTKP", "TKPBackendCore"],
@@ -157,13 +181,17 @@ let package = Package(
         ),
         .target(
             name: "TKPLinuxDBus",
-            dependencies: ["CTKP", .product(name: "DBus", package: "DBus", condition: .when(traits: ["DBus"])), .target(name: "TKPFileCatalog", condition: .when(traits: ["FileAccess"]))],
+            dependencies: ["CTKP", .target(name: "TKPBackendCore", condition: .when(traits: ["MutterDisplayConfig"])), .product(name: "DBus", package: "DBus", condition: .when(traits: ["DBus"])), .target(name: "TKPFileCatalog", condition: .when(traits: ["FileAccess"]))],
             path: "Linux/DBus"
         ),
         .target(
             name: "TunkiPlatformLinux",
-            dependencies: ["CTKP", "TKPLinuxCore", "TKPLinuxDBus", .product(name: "DBus", package: "DBus", condition: .when(traits: ["DBus"])), .target(name: "TKPFileCatalog", condition: .when(traits: ["FileAccess"]))],
-            path: "Linux/Swift"
+            dependencies: ["CTKP", "TKPLinuxCore", "TKPLinuxDBus", .target(name: "TKPKScreen", condition: .when(platforms: [.linux], traits: ["KScreenMonitorConfiguration"])), .product(name: "DBus", package: "DBus", condition: .when(traits: ["DBus"])), .target(name: "TKPFileCatalog", condition: .when(traits: ["FileAccess"]))],
+            path: "Linux/Swift",
+            // The Swift runtime and libdispatch keep process-lifetime metadata
+            // and workers after PAL shutdown. Keep the ELF image resident when
+            // a C host closes its loader handle.
+            linkerSettings: [.unsafeFlags(["-Xlinker", "-z", "-Xlinker", "nodelete"], .when(platforms: [.linux]))]
         ),
         .target(
             name: "TKPAndroidCore",
@@ -189,8 +217,9 @@ let package = Package(
         ),
         .target(
             name: "TunkiPlatformChromeOS",
-            dependencies: ["CTKP", "TKPLinuxCore", "TKPLinuxDBus", .product(name: "DBus", package: "DBus", condition: .when(traits: ["DBus"])), .target(name: "TKPFileCatalog", condition: .when(traits: ["FileAccess"]))],
-            path: "ChromeOS/Swift"
+            dependencies: ["CTKP", "TKPLinuxCore", "TKPLinuxDBus", .target(name: "TKPKScreen", condition: .when(platforms: [.linux], traits: ["KScreenMonitorConfiguration"])), .product(name: "DBus", package: "DBus", condition: .when(traits: ["DBus"])), .target(name: "TKPFileCatalog", condition: .when(traits: ["FileAccess"]))],
+            path: "ChromeOS/Swift",
+            linkerSettings: [.unsafeFlags(["-Xlinker", "-z", "-Xlinker", "nodelete"], .when(platforms: [.linux]))]
         ),
         .target(
             name: "TunkiPlatformDarwin",
@@ -227,7 +256,8 @@ let package = Package(
             path: "Tests/SwiftRunner"
         ),
     ],
-    swiftLanguageModes: [.v5]
+    swiftLanguageModes: [.v5],
+    cxxLanguageStandard: .cxx17
 )
 
 if androidBuild {

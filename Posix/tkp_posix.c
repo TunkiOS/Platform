@@ -20,6 +20,7 @@
 #include <poll.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <math.h>
 #include <stdio.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -39,6 +40,8 @@
 #endif
 #if defined(TKP_DESKTOP_SDL) || defined(TKP_WAYLAND)
 #define TKP_NATIVE_DESKTOP
+#else
+#undef TKP_WLR
 #endif
 #if !defined(TKP_SDL) || defined(TKP_NATIVE_DESKTOP)
 #define TKP_SCENE_MODEL
@@ -159,6 +162,7 @@ static TKPStatus scene_system_initialize(void);
 static void scene_system_shutdown(void);
 static void scene_window_activated(TKPWindowRef window);
 static bool monitor_known(TKPMonitorID monitor);
+static bool monitor_available(TKPMonitorID monitor);
 static bool window_known(TKPWindowRef window);
 static bool window_retired(TKPWindowRef window);
 #endif
@@ -815,7 +819,7 @@ static double monitor_frame_duration(TKPMonitorID monitor);
 static void link_fire(void *context) {
     struct __TKPDisplayLink *link = context;
 #ifdef TKP_NATIVE_DESKTOP
-    if (!started || !monitor_known(link->monitor)) {
+    if (!started || !monitor_available(link->monitor)) {
         posix_timer_cancel(link->timer);
         link->timer = NULL;
         return;
@@ -849,7 +853,7 @@ static TKPStatus display_link_create(size_t display, void (*callback)(void *, do
 static void display_link_start(TKPDisplayLinkRef link) {
     if (!link) return;
 #ifdef TKP_SCENE_MODEL
-    if (!started || link->session != scene_session || !monitor_known(link->monitor)) return;
+    if (!started || link->session != scene_session || !monitor_available(link->monitor)) return;
 #endif
     if (!link->timer) posix_timer_create(link->duration, true, link_fire, link, &link->timer);
 }
@@ -869,7 +873,7 @@ static void display_link_destroy(TKPDisplayLinkRef link) {
 
 static double display_link_frame_duration(TKPDisplayLinkRef link) {
 #ifdef TKP_NATIVE_DESKTOP
-    if (started && link->session == scene_session && monitor_known(link->monitor))
+    if (started && link->session == scene_session && monitor_available(link->monitor))
         return monitor_frame_duration(link->monitor);
 #endif
     return link->duration;
@@ -893,10 +897,10 @@ static TKPStatus display_present_surface(TKPWindowRef window) {
 }
 
 #ifdef TKP_SCENE_MODEL
-static bool display_link_is_valid(TKPDisplayLinkRef link) { return link && started && link->session == scene_session && monitor_known(link->monitor); }
+static bool display_link_is_valid(TKPDisplayLinkRef link) { return link && started && link->session == scene_session && monitor_available(link->monitor); }
 static TKPDisplayTimingQuality display_link_timing_quality(TKPDisplayLinkRef link) { (void)link; return kTKPDisplayTimingEstimated; }
 static TKPStatus display_link_create_for_monitor(TKPMonitorID monitor, void (*callback)(void *, double, double), void *context, TKPDisplayLinkRef *out) {
-    if (!monitor || !started || !monitor_known(monitor)) return kTKPStatusStale;
+    if (!monitor || !started || !monitor_available(monitor)) return kTKPStatusStale;
     TKPStatus status = display_link_create(0, callback, context, out);
 #ifdef TKP_NATIVE_DESKTOP
     if (status == kTKPStatusSuccess) {
@@ -1155,6 +1159,9 @@ static void windowing_accept_drag(TKPWindowRef window, TKPDragOperations operati
 #include "../Backend/SDL/sdl_monitors.inc"
 #elif defined(TKP_WAYLAND)
 #include "../Backend/Wayland/wayland_monitors.inc"
+#endif
+#if defined(TKP_SCENE_MODEL) && !defined(TKP_XRANDR) && !defined(TKP_WLR) && !defined(TKP_SERVICE_MONITORS)
+static bool monitor_available(TKPMonitorID monitor) { return monitor_known(monitor); }
 #endif
 #ifdef TKP_SCENE_MODEL
 #include "tkp_scenes.inc"

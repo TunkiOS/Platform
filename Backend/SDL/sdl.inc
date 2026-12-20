@@ -252,7 +252,18 @@ static TKPStatus sdl_initialize(const TKPHost *given) {
     if (started) return kTKPStatusInvalid;
     if (!SDL_InitSubSystem(SDL_INIT_VIDEO)) return kTKPStatusUnavailable;
     TKPStatus status = posix_initialize(given);
-    if (status != kTKPStatusSuccess) SDL_QuitSubSystem(SDL_INIT_VIDEO);
+    if (status != kTKPStatusSuccess) {
+#ifdef TKP_XRANDR
+        randr_shutdown();
+#endif
+#ifdef TKP_WLR
+        wlr_shutdown();
+#endif
+#ifdef TKP_SERVICE_MONITORS
+        service_monitor_shutdown();
+#endif
+        SDL_QuitSubSystem(SDL_INIT_VIDEO);
+    }
     else audio_initialized = SDL_InitSubSystem(SDL_INIT_AUDIO);
     return status;
 }
@@ -268,6 +279,15 @@ static void sdl_shutdown(void) {
     for (TKPWindowRef window = windows; window; window = window->next) SDL_DestroyWindow(native_window(window));
 #endif
     if (sdl_cursor) { SDL_SetCursor(NULL); SDL_DestroyCursor(sdl_cursor); sdl_cursor = NULL; }
+#ifdef TKP_XRANDR
+    randr_shutdown();
+#endif
+#ifdef TKP_WLR
+    wlr_shutdown();
+#endif
+#ifdef TKP_SERVICE_MONITORS
+    service_monitor_shutdown();
+#endif
     posix_shutdown();
     SDL_QuitSubSystem(SDL_INIT_VIDEO);
 }
@@ -276,6 +296,33 @@ static size_t sdl_pump(double timeout) {
     if (!started) return 0;
     double end = now_seconds() + timeout;
     do {
+#ifdef TKP_XRANDR
+        if (randr_display && XPending(randr_display)) {
+            while (XPending(randr_display)) {
+                XEvent event;
+                XNextEvent(randr_display, &event);
+                XRRUpdateConfiguration(&event);
+                if (event.type == randr_event_base + RRNotify) {
+                    XRRNotifyEvent *notice = (XRRNotifyEvent *)&event;
+                    if (notice->subtype == RRNotify_OutputChange) {
+                        XRROutputChangeNotifyEvent *output = (XRROutputChangeNotifyEvent *)&event;
+                        if (output->connection == RR_Disconnected) {
+                            randr_monitor *entry = randr_monitor_by_output(output->output);
+                            if (entry) entry->info.identifier = 0;
+                        }
+                    }
+                }
+            }
+            randr_publish();
+        }
+#endif
+#ifdef TKP_WLR
+        if (wlr_display && !wlr_dispatch(now_seconds())) wlr_disconnect();
+        if (wlr_dirty) wlr_publish();
+#endif
+#ifdef TKP_SERVICE_MONITORS
+        service_monitor_poll();
+#endif
         size_t delivered = sdl_events();
         double remaining = timeout < 0 ? sdl_poll_interval : end - now_seconds();
         double slice = fmax(0, fmin(remaining, sdl_poll_interval));
