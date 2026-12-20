@@ -143,7 +143,7 @@ static void desktop_reconcile_scene(TKPSceneRef scene) {
             (scene->role == kTKPSceneRoleInteractive ? posix_monitor : scene->actual);
     } else if (focused) actual = focused;
     else if (mixed) actual = 0;
-    if (scene->role == kTKPSceneRolePresentation && !any) actual = monitor_known(scene->presentation_target) ? scene->presentation_target : 0;
+    if (scene->role == kTKPSceneRolePresentation && !any) actual = monitor_find(scene->presentation_target) ? scene->presentation_target : 0;
     TKPSceneState next = focused ? kTKPSceneStateActive :
         any && !visible ? kTKPSceneStateBackground : kTKPSceneStateInactive;
     if (scene->state != next || scene->actual != actual) {
@@ -455,7 +455,7 @@ static void desktop_topology_changed(SDL_DisplayID removed) {
     if (monitors_refresh(removed, &changed) != kTKPStatusSuccess || !changed) return;
     for (TKPSceneRef scene = scenes; scene; scene = scene->next) {
         if (scene->retired || scene->state == kTKPSceneStateConnecting) continue;
-        if (scene->role == kTKPSceneRolePresentation && scene->state != kTKPSceneStateDetached && scene->presentation_target && !monitor_known(scene->presentation_target)) {
+        if (scene->role == kTKPSceneRolePresentation && scene->state != kTKPSceneStateDetached && scene->presentation_target && !monitor_find(scene->presentation_target)) {
             scene->actual = 0;
             scene->state = kTKPSceneStateDetached;
             for (TKPWindowRef window = windows; window; window = window->next)
@@ -466,3 +466,38 @@ static void desktop_topology_changed(SDL_DisplayID removed) {
     for (TKPWindowRef window = windows; window; window = window->next) desktop_sync_window(window);
     for (TKPSceneRef scene = scenes; scene; scene = scene->next) desktop_reconcile_scene(scene);
 }
+
+#ifdef TKP_XRANDR
+static void randr_publish(void) {
+    uint64_t revision = posix_topology_revision;
+    SDL_PumpEvents();
+    desktop_topology_changed(0);
+    if (revision != posix_topology_revision) {
+        TKPEvent event = {.size = sizeof event, .type = kTKPEventDisplaysChanged};
+        posix_post_event(&event);
+    }
+}
+
+#endif
+#ifdef TKP_WLR
+static void wlr_publish(void) {
+    uint64_t revision = posix_topology_revision;
+    SDL_PumpEvents();
+    desktop_topology_changed(0);
+    if (revision != posix_topology_revision) {
+        TKPEvent event = {.size = sizeof event, .type = kTKPEventDisplaysChanged};
+        posix_post_event(&event);
+    }
+}
+#endif
+#ifdef TKP_NATIVE_MONITOR_CONFIGURATION
+static TKPMonitorResult desktop_monitor_configure(const TKPMonitorRequest *configuration, uint64_t *transaction) {
+#ifdef TKP_XRANDR
+    if (randr_display) return randr_configure(configuration, transaction);
+#endif
+#ifdef TKP_WLR
+    if (wlr_ready) return wlr_configure(configuration, transaction);
+#endif
+    return kTKPMonitorResultUnsupported;
+}
+#endif
