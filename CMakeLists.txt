@@ -257,8 +257,8 @@ if(_tkp_platform STREQUAL "Linux" OR _tkp_platform STREQUAL "ChromeOS" OR _tkp_p
     if(NOT TKP_SDL_PREFIX)
       message(FATAL_ERROR "TKP_SDL_PREFIX must name the ABI-matched Android SDL3 installation")
     endif()
-  elseif(CMAKE_CROSSCOMPILING AND NOT _tkp_darwin_swift AND (NOT TKP_SWIFT_SDK OR NOT TKP_SWIFT_TRIPLE))
-    message(FATAL_ERROR "A cross-compiled Linux or ChromeOS PAL requires TKP_SWIFT_SDK and TKP_SWIFT_TRIPLE (or use TKP_PLATFORM=POSIX)")
+  elseif(CMAKE_CROSSCOMPILING AND (NOT TKP_SWIFT_SDK OR NOT TKP_SWIFT_TRIPLE))
+    message(FATAL_ERROR "A cross-compiled Swift PAL requires TKP_SWIFT_SDK and TKP_SWIFT_TRIPLE")
   endif()
   set(_tkp_canonical_path "${CMAKE_CURRENT_BINARY_DIR}/${_tkp_canonical_filename}")
   # Invoke the package compiler for the Swift dependency graph rather than a
