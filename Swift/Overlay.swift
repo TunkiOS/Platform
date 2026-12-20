@@ -23,6 +23,9 @@ public struct PlatformError: Error, Equatable, CustomStringConvertible {
         case .invalid: "an argument was invalid"
         case .noMemory: "out of memory"
         case .unavailable: "the resource is unavailable"
+        case .permissionDenied: "permission denied"
+        case .canceled: "the request was canceled"
+        case .stale: "the resource or configuration is stale"
         @unknown default: "platform error \(status.rawValue)"
         }
     }
