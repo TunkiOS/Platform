@@ -14,6 +14,7 @@ ${CC:-cc} -Wall -Wextra -Werror -Iinclude $(pkg-config --cflags sdl3) \
     Loader/tkp_loader.c Tests/linux_tests.c -o .build/linux-tests/linux_tests \
     $(pkg-config --libs sdl3) ${dl[@]+"${dl[@]}"}
 SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy .build/linux-tests/linux_tests "$bin/libTunkiPlatformLinux.$suffix" linux
+if [ "$(uname)" = Linux ]; then Scripts/test-file-provider.sh "$bin/libTunkiPlatformLinux.$suffix" portal; fi
 swift build --product TunkiPlatformSDL --traits SDL
 bin=$(swift build --show-bin-path --traits SDL)
 SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy .build/linux-tests/linux_tests "$bin/libTunkiPlatformSDL.$suffix" sdl
