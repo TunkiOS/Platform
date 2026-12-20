@@ -114,7 +114,7 @@ static const void *darwin_extension(const char *name, uint32_t version) {
     if (strcmp(name, kTKPWiFiExtension) == 0) return &darwin_wifi;
 #endif
 #ifdef TKP_DARWIN_BLUETOOTH
-    if (strcmp(name, kTKPBluetoothExtension) == 0 && version <= kTKPBluetoothInstanceVersion) return &darwin_bluetooth;
+    if (strcmp(name, kTKPBluetoothExtension) == 0 && version == kTKPBluetoothVersion) return &darwin_bluetooth;
 #endif
     if (strcmp(name, kTKPPermissionsExtension) == 0) return &darwin_permissions;
 #ifdef TKP_DARWIN_FILES
