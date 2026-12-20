@@ -1,0 +1,6 @@
+module CXRandR [system] {
+    header "shim.h"
+    link "Xrandr"
+    link "X11"
+    export *
+}
