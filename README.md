@@ -622,6 +622,15 @@ test request. Temporary apply, confirmation and rollback preserve the
 compositor session configuration. The protocol has no primary-output,
 explicit mirroring or persistent configuration request.
 
+On GNOME, enable `MutterDisplayConfig` or CMake `TKP_MUTTER=ON`. It
+uses PureSwift/DBus and Mutter's configuration serial, physical and
+logical outputs, supported scales and current mode. Validation invokes
+the native verify method, temporary changes use the native temporary
+method and PAL rollback deadline, and persistent requests use Mutter's
+persistent method subject to its confirmation and administrative policy.
+The PAL observes actual state through display events and periodic
+queries. Disallowed requests report policy denial.
+
 The direct Wayland provider for PureDarwin uses its own wl_display, wl_output,
 xdg-shell and xdg-output objects, with wl_surface render handles and wl_shm
 software presentation. It follows compositor placement policy and observes
