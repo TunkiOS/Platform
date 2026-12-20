@@ -199,6 +199,16 @@ From a Linux desktop with the dependencies installed, `Scripts/test-linux.sh`
 runs the same test. Actual Wi-Fi and desktop settings require the host's
 NetworkManager, UPower and desktop portal services on their respective buses.
 
+### Linux file access and media library
+
+The Linux trait includes the shared `MediaLibrary` and `FileAccess` traits.
+File selection and URLs go through the XDG desktop portal when present; the
+SDL3 file dialog is available when the portal is absent. Persistent grants
+store the returned native path, subject to the document portal's own access
+policy. The per-application SQLite catalog discovers XDG media directories
+and user-selected roots. Additional JPEG thumbnail decoding is available
+with `MediaJPEG` (for example `--traits Linux,MediaJPEG`).
+
 ## ChromeOS / openFyde backend
 
 The ChromeOS backend targets the native host in openFyde and custom

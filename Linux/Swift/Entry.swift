@@ -7,6 +7,9 @@ public func linuxGetInterface(_ version: UInt32) -> UnsafePointer<TKPInterface>?
     #if DBus
     installDBusExtensions()
     #endif
+    #if FileAccess
+    installLinuxFiles()
+    #endif
     return TKPLinuxGetInterface(version)
     #else
     return nil
