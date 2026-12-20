@@ -43,6 +43,7 @@ let package = Package(
         .trait(name: "MediaTags", description: "Native audio tag editing through TagLib", enabledTraits: ["MediaFFmpeg"]),
         .trait(name: "ChromeOSCrostini", description: "ChromeOS guest file broker", enabledTraits: ["ChromeOS"]),
         .trait(name: "LinuxCore", description: "Linux headless core and POSIX services"),
+        .trait(name: "KScreenMonitorConfiguration", description: "KDE Plasma monitor configuration through libkscreen 6", enabledTraits: ["LinuxCore", "SDL"]),
         .trait(name: "MutterDisplayConfig", description: "GNOME Mutter display configuration over D-Bus", enabledTraits: ["SDL", "DBus"]),
         .trait(name: "WaylandOutputManagement", description: "Native Wayland output management protocol"),
         .trait(name: "XRandR", description: "Native X11 monitor configuration", enabledTraits: ["SDL"]),
@@ -106,7 +107,8 @@ let package = Package(
             cSettings: [.define("TKP_SDL", .when(traits: ["SDL"])),
                         .define("TKP_XRANDR", .when(platforms: [.linux], traits: ["XRandR"])),
                         .define("TKP_WLR", .when(platforms: [.linux], traits: ["WaylandOutputManagement"])),
-                        .define("TKP_SERVICE_MONITORS", .when(platforms: [.linux], traits: ["MutterDisplayConfig"]))],
+                        .define("TKP_SERVICE_MONITORS", .when(platforms: [.linux], traits: ["MutterDisplayConfig"])),
+                        .define("TKP_SERVICE_MONITORS", .when(platforms: [.linux], traits: ["KScreenMonitorConfiguration"]))],
             linkerSettings: [.linkedLibrary("X11", .when(platforms: [.linux], traits: ["XRandR"])),
                              .linkedLibrary("dl", .when(platforms: [.linux, .android]))]
         ),
@@ -162,6 +164,16 @@ let package = Package(
             dependencies: ["CTKP", .target(name: "TKPFileMedia", condition: .when(traits: ["MediaLibrary"])), .target(name: "TKPFileOS", condition: .when(traits: ["FileAccess"])), .target(name: "CSDL3", condition: .when(platforms: [.linux], traits: ["SDL"])), .product(name: "SQLite", package: "SQLite", condition: .when(traits: ["FileAccess"])), .product(name: "JPEG", package: "swift-jpeg", condition: .when(traits: ["MediaJPEG"]))],
             path: "Backend/FileCatalog"
         ),
+        .systemLibrary(name: "CQt6Screen", path: "Backend/CQt6Screen", pkgConfig: "Qt6Gui",
+                       providers: [.apt(["qt6-base-dev", "libkscreen-dev", "libkscreen-bin", "qt6-wayland"])]),
+        .target(
+            name: "TKPKScreen",
+            dependencies: ["CTKP", "TKPBackendCore", .target(name: "CQt6Screen", condition: .when(platforms: [.linux], traits: ["KScreenMonitorConfiguration"]))],
+            path: "Backend/KScreen",
+            cxxSettings: [.define("TKP_KSCREEN", .when(platforms: [.linux], traits: ["KScreenMonitorConfiguration"]))],
+            linkerSettings: [.linkedLibrary("KF6Screen", .when(platforms: [.linux], traits: ["KScreenMonitorConfiguration"])),
+                             .linkedLibrary("Qt6DBus", .when(platforms: [.linux], traits: ["KScreenMonitorConfiguration"]))]
+        ),
         .target(
             name: "TKPLinuxCore",
             dependencies: ["CTKP", "TKPBackendCore"],
@@ -174,7 +186,7 @@ let package = Package(
         ),
         .target(
             name: "TunkiPlatformLinux",
-            dependencies: ["CTKP", "TKPLinuxCore", "TKPLinuxDBus", .product(name: "DBus", package: "DBus", condition: .when(traits: ["DBus"])), .target(name: "TKPFileCatalog", condition: .when(traits: ["FileAccess"]))],
+            dependencies: ["CTKP", "TKPLinuxCore", "TKPLinuxDBus", .target(name: "TKPKScreen", condition: .when(platforms: [.linux], traits: ["KScreenMonitorConfiguration"])), .product(name: "DBus", package: "DBus", condition: .when(traits: ["DBus"])), .target(name: "TKPFileCatalog", condition: .when(traits: ["FileAccess"]))],
             path: "Linux/Swift"
         ),
         .target(
@@ -201,7 +213,7 @@ let package = Package(
         ),
         .target(
             name: "TunkiPlatformChromeOS",
-            dependencies: ["CTKP", "TKPLinuxCore", "TKPLinuxDBus", .product(name: "DBus", package: "DBus", condition: .when(traits: ["DBus"])), .target(name: "TKPFileCatalog", condition: .when(traits: ["FileAccess"]))],
+            dependencies: ["CTKP", "TKPLinuxCore", "TKPLinuxDBus", .target(name: "TKPKScreen", condition: .when(platforms: [.linux], traits: ["KScreenMonitorConfiguration"])), .product(name: "DBus", package: "DBus", condition: .when(traits: ["DBus"])), .target(name: "TKPFileCatalog", condition: .when(traits: ["FileAccess"]))],
             path: "ChromeOS/Swift"
         ),
         .target(
@@ -239,7 +251,8 @@ let package = Package(
             path: "Tests/SwiftRunner"
         ),
     ],
-    swiftLanguageModes: [.v5]
+    swiftLanguageModes: [.v5],
+    cxxLanguageStandard: .cxx17
 )
 
 if androidBuild {
