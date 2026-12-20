@@ -197,6 +197,8 @@ typedef struct TKPGATTServerHandler {
     void (*subscriptionChanged)(void *context, const char *central, TKPGATTAttributeID characteristic, uint16_t configuration);
     void (*centralDisconnected)(void *context, const char *central);
     void (*notificationFinished)(void *context, uint64_t request, const char *central, TKPGATTAttributeID characteristic, TKPGATTResult result);
+    /** A pending notification completed and capacity may be available. */
+    void (*notificationCapacityChanged)(void *context);
 } TKPGATTServerHandler;
 
 /** Instance-aware local GATT services and deferred responses. */
@@ -208,6 +210,8 @@ typedef struct TKPGATTServerInterface {
     TKPStatus (*respond)(const char *transaction, uint8_t status, const uint8_t *value, size_t length);
     /** Notify a subscribed central, choosing the negotiated indication/notification mode. */
     TKPStatus (*notify)(uint64_t request, const char *central, TKPGATTAttributeID characteristic, const uint8_t *value, size_t length);
+    /** Preflight a batch on the platform event queue. No notification is sent by this call. */
+    TKPStatus (*canNotify)(const char *const *centrals, size_t count, TKPGATTAttributeID characteristic, size_t length);
 } TKPGATTServerInterface;
 
 typedef struct TKPBluetoothInterface {
