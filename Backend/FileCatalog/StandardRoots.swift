@@ -2,7 +2,7 @@
 import Foundation
 
 /// Read XDG user directories as data rather than evaluating shell syntax.
-func standardMediaRoots() -> [String] {
+public func standardMediaRoots() -> [String] {
     let home = FileManager.default.homeDirectoryForCurrentUser.path
     #if os(Linux)
     let keys = ["PICTURES", "MUSIC", "VIDEOS"]
