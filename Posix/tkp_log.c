@@ -32,6 +32,9 @@
 #if __has_include(<os/log.h>)
 #include <os/log.h>
 #define TKP_LOG_OS 1
+#if !defined(os_log_info_enabled)
+#include <dlfcn.h>
+#endif
 #endif
 #endif
 
@@ -100,18 +103,32 @@ static os_log_type_t os_type(TKPLogType type) {
     }
 }
 
+#if !defined(os_log_info_enabled)
+static pthread_once_t os_enabled_once = PTHREAD_ONCE_INIT;
+static bool (*os_enabled_type)(os_log_t, os_log_type_t);
+static bool (*os_enabled_info)(os_log_t);
+static bool (*os_enabled_debug)(os_log_t);
+
+static void os_enabled_open(void) {
+    /* Some Darwin SDKs have headers from an older release than libSystem. */
+    os_enabled_type = (bool (*)(os_log_t, os_log_type_t))dlsym(RTLD_DEFAULT, "os_log_type_enabled");
+    os_enabled_info = (bool (*)(os_log_t))dlsym(RTLD_DEFAULT, "os_log_info_enabled");
+    os_enabled_debug = (bool (*)(os_log_t))dlsym(RTLD_DEFAULT, "os_log_debug_enabled");
+}
+#endif
+
 static bool backend_enabled(TKPLogRef log, TKPLogType type) {
     os_log_t native = log && log->native ? log->native : OS_LOG_DEFAULT;
 #if defined(os_log_info_enabled)
     /* Modern SDKs implement the legacy level helpers using this API. */
     return os_log_type_enabled(native, os_type(type));
 #else
-    /* Older Darwin SDKs expose separate info and debug enablement functions. */
-    switch (type) {
-    case kTKPLogTypeInfo: return os_log_info_enabled(native);
-    case kTKPLogTypeDebug: return os_log_debug_enabled(native);
-    default: return true;
-    }
+    pthread_once(&os_enabled_once, os_enabled_open);
+    if (os_enabled_type) return os_enabled_type(native, os_type(type));
+    if (type == kTKPLogTypeInfo && os_enabled_info) return os_enabled_info(native);
+    if (type == kTKPLogTypeDebug && os_enabled_debug) return os_enabled_debug(native);
+    /* The underlying log still controls which messages are emitted. */
+    return true;
 #endif
 }
 
