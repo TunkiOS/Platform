@@ -631,7 +631,10 @@ the native verify method, temporary changes use the native temporary
 method and PAL rollback deadline, and persistent requests use Mutter's
 persistent method subject to its confirmation and administrative policy.
 The PAL observes actual state through display events and periodic
-queries. Disallowed requests report policy denial.
+queries. Disallowed requests report policy denial. GNOME X11 sessions with
+both the RandR and Mutter traits select the desktop service when its outputs
+match the active X server, preserving RandR identities and supporting native
+persistence. Other X11 sessions retain the RandR provider.
 
 On KDE Plasma Wayland, enable `KScreenMonitorConfiguration` or CMake
 `TKP_KSCREEN=ON`. It requires Qt 6 and KF6Screen 6.3 or newer and uses the
@@ -677,9 +680,15 @@ server with two RandR outputs and nested Weston with two Wayland outputs. The
 tests inject SDL display connection events to exercise ID reuse and surface
 invalidation. The direct Wayland provider is tested on two nested Weston outputs as well.
 Native configuration fixtures additionally run two-output Sway, headless
-Mutter (including administrative policy denial), and virtual KWin with an
-isolated persistent configuration. Hardware display connections and ChromeOS
+Mutter under Wayland and X11 (including administrative policy denial), and
+virtual KWin with an isolated persistent configuration. Nested Xwayland is
+covered as a discovery-only environment. Hardware display connections and ChromeOS
 host-specific compositor behavior can be exercised using the same test executable.
+
+Linux and ChromeOS Swift provider images remain resident for the process
+lifetime after a host closes a loader handle, because Swift runtime metadata
+and libdispatch workers can outlive a PAL session. Call `shutdown` before
+closing the handle to release PAL-owned services, windows and transactions.
 
 ## The C contract's rules
 
