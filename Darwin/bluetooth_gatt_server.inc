@@ -364,7 +364,9 @@ static TKPStatus native_gatt_can_notify(const char *const *centrals, size_t coun
     if (pending + count > maximumPending) return kTKPStatusNoMemory;
     for (size_t i = 0; i < count; i++) {
         const char *central = centrals[i];
-        if (!central || !native_find(central)) return kTKPStatusStale;
+        NativeDevice *device = central ? native_find(central) : NULL;
+        if (!device) return kTKPStatusStale;
+        if (device->mtu < 23 || length > device->mtu - 3) return kTKPStatusInvalid;
         NativeSubscription *subscription = native_gatt_subscription(attribute->handle, central);
         if (!subscription) return kTKPStatusInvalid;
         for (size_t j = 0; j < i; j++) if (!strcmp(central, centrals[j])) return kTKPStatusInvalid;
