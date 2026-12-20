@@ -21,7 +21,10 @@ private var isGuest: Bool {
     #endif
 }
 
-private let garconPath = "/opt/google/cros-containers/bin/garcon"
+private var garconPath: String {
+    let path = ProcessInfo.processInfo.environment["TKP_CHROMEOS_GARCON"]
+    return path?.hasPrefix("/") == true ? path! : "/opt/google/cros-containers/bin/garcon"
+}
 
 private final class GuestPicker {
     private let lock = NSLock()
@@ -97,7 +100,17 @@ private func openChromeURL(_ url: String) -> TKPStatus {
 private let filesInstalled: Void = {
     guard let core = TKPChromeOSGetInterface(UInt32(kTKPVersion)) else { return }
     let base = core.pointee.extension(kTKPDesktopExtension, UInt32(kTKPDesktopVersion))?.assumingMemoryBound(to: TKPDesktopInterface.self)
+    #if MediaLibrary
+    SharedFileCatalog.configure(core: core, picker: chromePick, standardRoots: {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let bases = isGuest ? ["/mnt/chromeos/MyFiles"] : [home + "/MyFiles", "/home/chronos/user/MyFiles"]
+        return standardMediaRoots() + bases.flatMap { base in
+            ["Pictures", "Music", "Videos"].map { base + "/" + $0 }
+        }
+    })
+    #else
     SharedFileCatalog.configure(core: core, picker: chromePick)
+    #endif
     let desktop = SharedFileCatalog.desktop(base, openURL: openChromeURL)
     #if MediaLibrary
     let media: UnsafePointer<TKPMediaLibraryInterface>? = SharedFileCatalog.mediaLibrary
