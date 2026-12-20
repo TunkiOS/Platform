@@ -21,6 +21,7 @@ extern "C" {
 
 #define kTKPBluetoothExtension "org.tunki.bluetooth"
 #define kTKPBluetoothVersion 1
+#define kTKPBluetoothPublishVersion 2
 
 typedef TKP_ENUM(int32_t, TKPBluetoothState) {
     kTKPBluetoothStateUnknown = 0,
@@ -84,6 +85,8 @@ typedef struct TKPBluetoothServerHandler {
     bool (*write)(void *context, const char *central, const char *characteristic, const uint8_t *value, size_t length);
     void (*subscriptionChanged)(void *context, const char *central, const char *characteristic, bool subscribed);
     void (*centralDisconnected)(void *context, const char *central);
+    /** Version 2: asynchronous publication completed. */
+    void (*servicesPublished)(void *context, uint64_t request, TKPStatus status);
 } TKPBluetoothServerHandler;
 
 typedef struct TKPBluetoothInterface {
@@ -119,6 +122,8 @@ typedef struct TKPBluetoothInterface {
     void (*stopAdvertising)(void);
     /** Sends a notification or indication of a characteristic's new value to the subscribed centrals. */
     TKPStatus (*notify)(const char *characteristic, const uint8_t *value, size_t length);
+    /** Version 2: publishes services and reports readiness to the server handler. */
+    TKPStatus (*publishServicesAsync)(uint64_t request, const TKPGATTService *services, size_t count);
 } TKPBluetoothInterface;
 
 #ifdef __cplusplus
