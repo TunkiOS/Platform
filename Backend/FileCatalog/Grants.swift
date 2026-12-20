@@ -32,6 +32,9 @@ final class GrantStore {
         let info = try descriptorInfo(parent.fd)
         var access = requested.intersection([.read, .write])
         if access.isEmpty { access = .read }
+        if access.contains(.write) && !FileManager.default.isWritableFile(atPath: save ? anchor : authorized) { access.remove(.write) }
+        if access.contains(.read) && !save && !FileManager.default.isReadableFile(atPath: authorized) { access.remove(.read) }
+        guard !access.isEmpty else { throw AccessFailure(.denied) }
         access.insert(.persistable)
         if directory { access.insert(.descendants) }
         let id = implicit ? "standard:" + authorized : UUID().uuidString
