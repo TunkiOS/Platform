@@ -56,8 +56,8 @@ BEGINS_WITH_SIZE(TKPMediaLibraryRequest);
 BEGINS_WITH_SIZE(TKPMediaLibraryReply);
 BEGINS_WITH_SIZE(TKPMediaLibraryHandler);
 BEGINS_WITH_SIZE(TKPMediaLibraryInterface);
-/* The file grants table begins immediately after the original v1 table. */
-_Static_assert(offsetof(TKPFilesInterface, start) == 8 + 3 * sizeof(void *), "file v1 prefix is unchanged");
+/* The file grants members begin immediately after the original table. */
+_Static_assert(offsetof(TKPFilesInterface, start) == 8 + 3 * sizeof(void *), "original file prefix is unchanged");
 _Static_assert(sizeof(TKPAccessResult) == 4 && sizeof(TKPFileAccess) == 4 &&
                sizeof(TKPMediaKinds) == 4 && sizeof(TKPMediaLibraryCapabilities) == 4, "file and media enumerations are 32 bits");
 BEGINS_WITH_SIZE(TKPMediaInterface);
