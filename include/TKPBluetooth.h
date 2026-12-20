@@ -48,6 +48,8 @@ typedef struct TKPBluetoothHandler {
     void (*valueUpdated)(void *context, uint64_t request, const char *device, const char *characteristic, const uint8_t *value, size_t length, TKPStatus status);
     /** A write that asked for a response finished. */
     void (*writeFinished)(void *context, uint64_t request, const char *device, const char *characteristic, TKPStatus status);
+    /** The fixed ATT bearer's negotiated MTU, in either connection role. */
+    void (*mtuChanged)(void *context, const char *device, uint16_t mtu);
 } TKPBluetoothHandler;
 
 /** GATT property bits of a characteristic. */
