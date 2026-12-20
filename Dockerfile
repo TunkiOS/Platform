@@ -4,7 +4,7 @@ FROM ${SWIFT_IMAGE}
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-        ca-certificates git clang cmake ninja-build pkgconf libsdl3-dev dbus-daemon \
+        ca-certificates git clang cmake ninja-build pkgconf libsdl3-dev dbus-daemon python3-dbus-next \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /src
@@ -12,4 +12,4 @@ COPY . .
 
 RUN swift build --product TunkiPlatformLinux --traits Linux
 
-CMD ["bash", "Scripts/test-linux.sh"]
+CMD ["bash", "-c", "Scripts/test-linux.sh && Scripts/test-chromeos.sh"]

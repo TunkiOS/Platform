@@ -1,6 +1,7 @@
 /* Smoke-test the dynamically loaded Linux backend with SDL's dummy drivers. */
 #include "TKPLoader.h"
 #include "TKPAudio.h"
+#include "TKPBluetooth.h"
 #include "TKPDisplay.h"
 #include "TKPDesktop.h"
 #include "TKPInput.h"
@@ -50,14 +51,18 @@ int main(int argc, char **argv) {
     logging->destroy(log);
     const TKPWiFiInterface *wifi = table->extension(kTKPWiFiExtension, 1);
     const TKPDesktopInterface *desktop = table->extension(kTKPDesktopExtension, 1);
-    if (strcmp(argv[2], "linux") == 0) {
+    if (strcmp(argv[2], "linux") == 0 || strcmp(argv[2], "chromeos") == 0) {
         CHECK(wifi && wifi->interfaceNames && wifi->currentNetwork);
-        CHECK(desktop && desktop->colorScheme && desktop->batteryLevel);
+        CHECK(desktop && desktop->batteryLevel);
+        const TKPBluetoothInterface *bluetooth = table->extension(kTKPBluetoothExtension, 1);
+        CHECK(bluetooth && bluetooth->state && bluetooth->publishServices && bluetooth->startAdvertising);
+        if (strcmp(argv[2], "chromeos") == 0) CHECK(wifi->scan && wifi->join && wifi->leave && wifi->setHandler);
+        else CHECK(desktop->colorScheme);
         char **interfaces = NULL;
         size_t interfaceCount = wifi->interfaceNames(&interfaces);
         for (size_t i = 0; i < interfaceCount; i++) table->free(interfaces[i]);
         table->free(interfaces);
-        CHECK(desktop->colorScheme() <= kTKPColorSchemeDark);
+        if (desktop->colorScheme) CHECK(desktop->colorScheme() <= kTKPColorSchemeDark);
         CHECK(desktop->batteryLevel() <= 1);
     } else {
         CHECK(!wifi && !desktop);

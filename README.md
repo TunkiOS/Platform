@@ -19,7 +19,8 @@ provide its own: Linux, Android, ChromeOS, PureDarwin, or a test double.
   systems, to the journal where systemd is present (opened at run time
   too) and to `syslog` otherwise (`Posix/tkp_log.c`).
 - `Backend/` is the reusable SDL3 provider, built on the POSIX core.
-  `Linux/` composes it with Linux-specific Swift DBus services and `Darwin/`
+  `Linux/` composes it with Linux-specific Swift D-Bus services, `ChromeOS/`
+  uses Shill and ChromeOS services over the same Linux core, and `Darwin/`
   adds native Darwin services to the same C table.
 - `Loader/` is a small host-side loader for programs not written in Swift.
 - `Swift/` is the Swift side: a `Platform` protocol, and `CPlatform`, which
@@ -88,10 +89,10 @@ those two extensions.
 
 - **SwiftPM:** `Package.swift` has `CTKP` (the headers and the host
   loader), `TunkiPlatform` (the Swift layer) and `TunkiPlatformPOSIX` (the
-  platform library, as a dynamic product), plus the opt-in `TunkiPlatformSDL`, `TunkiPlatformLinux` and
+  platform library, as a dynamic product), plus the opt-in `TunkiPlatformSDL`, `TunkiPlatformLinux`, `TunkiPlatformChromeOS` and
   `TunkiPlatformDarwin` and `TunkiPlatformAndroid` dynamic products. Use Swift 6.4 for the package with traits and the DBus dependency. `swift run tkp-swift-tests
   .build/debug/libTunkiPlatformPOSIX.dylib` runs the Swift tests against it.
-- **CMake:** selects the provider for the target OS (Darwin, Linux or Android),
+- **CMake:** selects the provider for the target OS (Darwin, Linux, ChromeOS or Android),
   producing `libTunkiPlatform.so` or `libTunkiPlatform.dylib`. Provider Swift
   and C targets are linked into that single shared product. Install the library
   and CMake package configuration with `cmake --install`. System libraries,
@@ -147,7 +148,7 @@ The output is `libTunkiPlatformLinux.so`. The existing `CPlatform` or
 |---|---|
 | `LinuxCore` | POSIX loop, timers, descriptor watches, storage, logging, ALSA MIDI when available and headless windows |
 | `SDL` | Shared SDL3 native windows, display links and pixel presentation, keyboard, mouse, touch and IME events, clipboard text, sound streams and gamepads |
-| `DBus` | LinuxCore plus PureSwift DBus (as in Perry), querying NetworkManager Wi-Fi state and power, desktop portal appearance and UPower battery status |
+| `DBus` | LinuxCore plus PureSwift DBus (as in Perry), querying NetworkManager Wi-Fi state and power, BlueZ Bluetooth LE, desktop portal appearance and UPower battery status |
 | `Linux` | LinuxCore, SDL and DBus |
 
 All are opt-in. The SDL and DBus traits can be built independently. For Linux with SDL
@@ -182,9 +183,9 @@ CMake exposes the shared provider as `TunkiPlatform::SDL`.
 
 The Dockerfile uses the Swift Debian image and installs the system SDL3
 headers, runtime and build tools. It builds with the `Linux` trait. The
-container's default command runs headless smoke tests for both providers
-using SDL's dummy video and audio drivers, as well as the LinuxCore and
-disabled trait configurations.
+container's default command runs the Linux, SDL and ChromeOS smoke tests
+using SDL's dummy video and audio drivers, plus the LinuxCore and disabled
+trait configurations and private D-Bus service fixtures.
 
 ```sh
 docker build -t tunki-platform-linux .
@@ -194,6 +195,122 @@ docker run --rm tunki-platform-linux
 From a Linux desktop with the dependencies installed, `Scripts/test-linux.sh`
 runs the same test. Actual Wi-Fi and desktop settings require the host's
 NetworkManager, UPower and desktop portal services on their respective buses.
+
+## ChromeOS / openFyde backend
+
+The ChromeOS backend targets the native host in openFyde and custom
+ChromiumOS images. It shares `LinuxCore`, `SDL`, and `DBus` with the Linux
+backend. Build with Swift 6.4 and SDL3:
+
+```sh
+swift build --product TunkiPlatformChromeOS --traits ChromeOS
+```
+
+For the canonical CMake product, configure the native image build with
+`-DTKP_PLATFORM=ChromeOS` and its matching target SDK/triple.
+
+Load `libTunkiPlatformChromeOS.so` with the same `CPlatform`/`TKPLibraryOpen`
+ABI as the Linux library. The platform table identifies itself as `chromeos`.
+Set `TKP_PLATFORM_LIBRARY` when launching Tunki framework applications.
+Both platform libraries can be built using `--traits Linux,ChromeOS`.
+
+| Capability | Debian / Buildroot | Native ChromeOS / openFyde |
+|---|---|---|
+| Loop, storage, entropy, logging | POSIX, journald or syslog | Same core; syslog when journald is absent, per-user writable storage |
+| Windows, displays, input, clipboard | SDL3 (Wayland/X11/KMSDRM as packaged) | SDL3 using the host Ash/Exo Wayland compositor |
+| Audio, MIDI | SDL3 with ALSA/PipeWire/PulseAudio; ALSA sequencer if present | SDL3 via the CRAS ALSA PCM plugin or another image-provided CRAS-compatible audio route; ALSA MIDI when available |
+| Wi-Fi | NetworkManager where installed | Shill (`org.chromium.flimflam`), system bus |
+| Bluetooth LE | BlueZ (`org.bluez`) | Floss (`org.chromium.bluetooth`) or shared BlueZ, selected at runtime |
+| Power and sleep | UPower, desktops may provide inhibit APIs | powerd (`org.chromium.PowerManager`) supply protobuf and suspend signals |
+| Desktop integration | Freedesktop desktop services | Use image-provided portal, notifications and screensaver services if available |
+| Secrets, location, permissions | Optional services | Application-isolated Secret Service, GeoClue2 with OS authorization, and PAL permission state |
+
+### Radio service behavior
+
+Shill supports Wi-Fi interface enumeration, address, radio power, current
+network, asynchronous scan and join, leave and link-change callbacks. Version 2
+`joinWithMode` supports system joins; Shill does not provide the PAL's Android-style app-local network ownership or socket binding. Wi-Fi
+power is technology-wide. Scans return Shill's visible service list, which
+may aggregate access points sharing an SSID; new enterprise network profiles
+require credentials beyond the PAL's SSID/passphrase ABI. Configured enterprise
+networks can use saved credentials. Invalid UTF-8 SSIDs cannot be round-tripped
+through the C string API.
+
+The Bluetooth table uses Floss when its manager reports the stack enabled
+and BlueZ when it reports it disabled or there is no manager. Neither
+provider changes the system's selected Bluetooth stack. Both implement LE
+scanning, central GATT and peripheral publication/advertising, including the version 2
+asynchronous service-publication callback. BlueZ's
+advertisements are reconstructed from the properties it exports; its
+`StartNotify`/`StopNotify` server callbacks do not identify the subscribing
+central. Floss exports raw advertisement data and per-peer subscription
+information through the CCCD. Floss advertises the existing adapter name and
+rejects a different requested name. The UUID-only PAL cannot resolve duplicate
+characteristic UUIDs on a device; ambiguous operations fail. Long server reads
+support offsets, and prepared/offset writes return errors because the PAL
+has no transaction/offset contract. These are stack/ABI limitations to check
+as part of hardware validation.
+
+### Image integration
+
+In an openFyde board overlay, package the native library with a Swift runtime
+and SDL3 built against the target ChromiumOS SDK/sysroot. Build for the
+board's architecture and verify the target glibc and dynamic linker. Use a
+writable per-user `HOME`/`XDG_DATA_HOME` in the native session. The library
+connects to the host system bus and, when configured, the session bus. Run it
+with an image-provisioned identity whose D-Bus policy permits the Shill and
+powerd methods, BlueZ or Floss operations, and directed Floss callback
+interfaces. Consult the board's existing policies instead of granting generic
+system-bus privileges. Configure Wayland's session socket access for that
+identity. A Crostini guest uses the Linux backend.
+
+CRAS owns the host audio hardware. R132 includes `cras/src/alsa_plugin/pcm_cras.c`
+and `ctl_cras.c`; build/install these plugins and configure the ALSA default
+PCM to use CRAS for SDL audio. Verify playback and capture on the target board;
+SDL's dummy test drivers do not validate the CRAS path. Use a Wayland-enabled
+SDL3 build with the image's supported GPU/EGL libraries.
+
+The files extension opens native paths and file URLs using the caller's
+file-system permissions (including file paths granted through a document
+portal). Persisting portal grants, media codecs and the separate TCP/mDNS
+extension require additional providers and are currently unavailable.
+
+Optional desktop functionality uses the freedesktop services that the image
+provides. A portal with Settings, FileChooser and OpenURI supports appearance
+and dialogs; notification and screensaver services enable their corresponding
+operations. Sleep inhibition is unsupported through the screensaver API
+because powerd's policy is owned by the host session. Ash-specific global
+menus, status area and accessibility are unavailable unless a compatible
+service exists in the image.
+
+For location, install/configure GeoClue2 with an actual location provider and
+set `TKP_CHROMEOS_DESKTOP_ID` to the application's permitted desktop ID. The
+permissions extension must authorize location before updates start. Shill's
+radio observations are not location fixes. For secrets, point
+`TKP_CHROMEOS_SECRET_SERVICE` at the well-known bus name of an authenticated,
+application-isolated Secret Service instance with encrypted storage (for
+example, protected by a per-user Chaps token). A shared, unrestricted keyring
+would not satisfy the PAL's application isolation contract. Set
+`TKP_CHROMEOS_DESKTOP_ID` as its stable application identifier. The secret
+extension remains absent without this configuration; locked stores requiring
+interactive prompts return unavailable.
+
+References for matching the supported release:
+
+- [Shill R132 D-Bus APIs](https://chromium.googlesource.com/chromiumos/platform2/+/release-R132-16093.B/shill/doc/)
+- [Floss R132 bus policy](https://chromium.googlesource.com/chromiumos/overlays/chromiumos-overlay/+/release-R132-16093.B/net-wireless/floss/files/dbus/org.chromium.bluetooth.conf)
+- [BlueZ GATT API](https://bluez.readthedocs.io/en/latest/gatt-api/)
+- [CRAS R132 ALSA plugin](https://chromium.googlesource.com/chromiumos/third_party/adhd/+/release-R132-16093.B/cras/src/alsa_plugin/)
+- [openFyde build guides](https://github.com/openFyde/getting-started)
+
+### Tests
+
+`Scripts/test-chromeos.sh` uses a private D-Bus daemon and `python3-dbus-next`
+to exercise Shill, powerd, both Bluetooth transports, Secret Service and
+permission-gated GeoClue updates through the C ABI.
+The Docker test environment installs these dependencies. Real openFyde
+hardware is still needed to verify radio firmware, service versions, bus
+policies, SDL/Exo graphics and CRAS capture/playback.
 
 ## Darwin backend
 

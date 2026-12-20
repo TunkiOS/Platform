@@ -25,3 +25,13 @@ bin=$(swift build --show-bin-path --disable-default-traits)
 .build/linux-tests/linux_tests "$bin/libTunkiPlatformLinux.$suffix" disabled
 # Leave the normal Linux product ready for subsequent use.
 swift build --product TunkiPlatformLinux --traits Linux
+
+# ChromeOS uses the same C ABI and SDL core, with a separate library and trait.
+swift build --product TunkiPlatformChromeOS --traits ChromeOS
+bin=$(swift build --show-bin-path --traits ChromeOS)
+SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy .build/linux-tests/linux_tests "$bin/libTunkiPlatformChromeOS.$suffix" chromeos
+swift build --product TunkiPlatformChromeOS --disable-default-traits
+bin=$(swift build --show-bin-path --disable-default-traits)
+.build/linux-tests/linux_tests "$bin/libTunkiPlatformChromeOS.$suffix" disabled
+swift build --product TunkiPlatformLinux --traits Linux,ChromeOS
+swift build --product TunkiPlatformChromeOS --traits Linux,ChromeOS

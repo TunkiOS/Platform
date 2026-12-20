@@ -1,11 +1,37 @@
 #ifndef TKP_LINUX_CORE_H
 #define TKP_LINUX_CORE_H
 #include "TKP.h"
+#include "TKPBluetooth.h"
 #include "TKPDesktop.h"
+#include "TKPFiles.h"
+#include "TKPLocation.h"
+#include "TKPPermissions.h"
+#include "TKPSecrets.h"
 #include "TKPWiFi.h"
+
+/* The two Linux-derived libraries compose the same backend with their own
+ * services. Tables supplied by Swift have library lifetime. */
+typedef struct TKPLinuxExtensions {
+    const TKPDesktopInterface *desktop;
+    const TKPWiFiInterface *wifi;
+    const TKPWiFiInterface *wifiJoinModes;
+    const TKPBluetoothInterface *bluetooth;
+    const TKPBluetoothInterface *bluetoothPublish;
+    const TKPSecretsInterface *secrets;
+    const TKPFilesInterface *files;
+    const TKPLocationInterface *location;
+    const TKPPermissionsInterface *permissions;
+    void (*shutdown)(void);
+} TKPLinuxExtensions;
 
 __attribute__((visibility("default")))
 const TKPInterface *TKPLinuxGetInterface(uint32_t version);
 __attribute__((visibility("default")))
+const TKPInterface *TKPChromeOSGetInterface(uint32_t version);
+__attribute__((visibility("default")))
 void TKPLinuxSetDBusExtensions(const TKPDesktopInterface *desktop, const TKPWiFiInterface *wifi);
+__attribute__((visibility("default")))
+void TKPLinuxSetExtensions(const TKPLinuxExtensions *extensions);
+__attribute__((visibility("default")))
+void TKPChromeOSSetExtensions(const TKPLinuxExtensions *extensions);
 #endif
