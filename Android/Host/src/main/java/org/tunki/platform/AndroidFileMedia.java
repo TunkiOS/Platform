@@ -244,7 +244,18 @@ final class AndroidFileMedia {
             for(Grant g:p.session.grants()) { p.check(); try { items.add(info(g,g.root)); } catch(Exception ignored) {} }
             result.put("items",page(items,input,result,Integer.toHexString(items.toString().hashCode()))); return result;
         }
-        Grant g=authorized(p.session,reference,op==0||op==9||op==10?0:op==1||op==5||op==8?READ:WRITE);
+        if(op==10) {
+            if(reference==null)throw new Failure(INVALID);
+            String id=reference.getString("grant");
+            Grant grant;
+            try { grant=p.session.grant(id); } catch(Failure revoked) { return result; }
+            if((grant.access&PERSISTENT)!=0) {
+                try { resolver().releasePersistableUriPermission(grant.uri,intentFlags(grant.access)); } catch(SecurityException ignored) {}
+            }
+            p.session.db.delete("grants","id=?",new String[]{id});p.session.temporary.remove(id);
+            return result;
+        }
+        Grant g=authorized(p.session,reference,op==0||op==9?0:op==1||op==5||op==8?READ:WRITE);
         Uri uri=url(reference);
         JSONArray items=new JSONArray();
         switch(op) {
@@ -284,29 +295,59 @@ final class AndroidFileMedia {
                     if(created!=null&&!name.equals(info(target,created).optString("name"))) created=DocumentsContract.renameDocument(resolver(),created,name);
                 } else {
                     String mime=resolver().getType(uri);
-                    if(mime==null || DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) throw new Failure(UNSUPPORTED);
+                    if(mime==null)throw new Failure(UNSUPPORTED);
                     created=DocumentsContract.createDocument(resolver(),folder,mime,name);
-                    if(created==null) throw new Failure(UNAVAILABLE);
-                    try { copy(p,uri,created); } catch(Exception failure) { try { DocumentsContract.deleteDocument(resolver(),created); } catch(Exception ignored){} throw failure; }
+                    if(created==null)throw new Failure(UNAVAILABLE);
+                    try {
+                        if(DocumentsContract.Document.MIME_TYPE_DIR.equals(mime))copyTree(p,g,uri,target,created,0);
+                        else copy(p,uri,created);
+                    } catch(Exception failure) { try { DocumentsContract.deleteDocument(resolver(),created); } catch(Exception ignored){} throw failure; }
                 }
                 if(created==null) throw new Failure(UNAVAILABLE);
                 items.put(info(target,created)); break;
             }
-            case 7: if(!DocumentsContract.deleteDocument(resolver(),uri)) throw new Failure(UNAVAILABLE); break;
+            case 7: {
+                if(DocumentsContract.Document.MIME_TYPE_DIR.equals(resolver().getType(uri)) && !input.optBoolean("recursive")) {
+                    if((g.access&DESCENDANTS)==0) throw new Failure(UNSUPPORTED);
+                    Uri children=DocumentsContract.buildChildDocumentsUriUsingTree(g.uri,DocumentsContract.getDocumentId(uri));
+                    try(Cursor c=resolver().query(children,new String[]{DocumentsContract.Document.COLUMN_DOCUMENT_ID},null,null,null,p.cancellation)) {
+                        if(c==null)throw new Failure(UNAVAILABLE);
+                        if(c.moveToFirst())throw new Failure(CONFLICT);
+                    }
+                }
+                if(!DocumentsContract.deleteDocument(resolver(),uri))throw new Failure(UNAVAILABLE);
+                break;
+            }
             case 9: {
                 if((g.access&PERSISTABLE)==0) throw new Failure(UNSUPPORTED);
                 resolver().takePersistableUriPermission(g.uri,intentFlags(g.access));
                 Grant saved=new Grant(g.id,g.uri,g.root,g.access|PERSISTENT);
                 p.session.save(saved); items.put(info(saved,uri)); break;
             }
-            case 10: {
-                if((g.access&PERSISTENT)!=0) resolver().releasePersistableUriPermission(g.uri,intentFlags(g.access));
-                p.session.db.delete("grants","id=?",new String[]{g.id}); p.session.temporary.remove(g.id); break;
-            }
             default: throw new Failure(UNSUPPORTED);
         }
         result.put("items",items); return result;
     }
+    private static void copyTree(Pending p,Grant sourceGrant,Uri source,Grant destinationGrant,Uri destination,int depth) throws Exception {
+        if(depth>=128 || (sourceGrant.access&DESCENDANTS)==0 || (destinationGrant.access&DESCENDANTS)==0)throw new Failure(UNSUPPORTED);
+        if(sourceGrant.root.getAuthority().equals(destinationGrant.root.getAuthority()) &&
+            (source.equals(destination) || DocumentsContract.isChildDocument(resolver(),source,destination)))throw new Failure(INVALID);
+        Uri children=DocumentsContract.buildChildDocumentsUriUsingTree(sourceGrant.uri,DocumentsContract.getDocumentId(source));
+        try(Cursor c=resolver().query(children,new String[]{DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,DocumentsContract.Document.COLUMN_MIME_TYPE},null,null,null,p.cancellation)) {
+            if(c==null)throw new Failure(UNAVAILABLE);
+            while(c.moveToNext()) {
+                p.check();
+                Uri child=DocumentsContract.buildDocumentUriUsingTree(sourceGrant.uri,c.getString(0));
+                String mime=c.getString(2); String name=validName(c.getString(1));
+                Uri target=DocumentsContract.createDocument(resolver(),destination,mime,name);
+                if(target==null)throw new Failure(UNAVAILABLE);
+                if(DocumentsContract.Document.MIME_TYPE_DIR.equals(mime))copyTree(p,sourceGrant,child,destinationGrant,target,depth+1);
+                else copy(p,child,target);
+            }
+        }
+    }
+
     private static void copy(Pending p,Uri source,Uri destination) throws Exception {
         try(InputStream in=resolver().openInputStream(source); OutputStream out=resolver().openOutputStream(destination,"w")) {
             if(in==null||out==null) throw new Failure(UNAVAILABLE);
@@ -335,8 +376,8 @@ final class AndroidFileMedia {
             default:throw new Failure(INVALID);
         }
     }
-    private static String mediaID(String volume,int kind,long id) {
-        return volume+"|"+kind+"|"+MediaStore.getVersion(PALHost.context,volume)+"|"+id;
+    private static String mediaID(String volume,int kind,String version,long id) {
+        return volume+"|"+kind+"|"+version+"|"+id;
     }
     private static Uri resolveMedia(String value) throws Exception {
         String[] fields=value.split("\\|",-1);
@@ -363,8 +404,8 @@ final class AndroidFileMedia {
     private static int fieldIndex(Cursor c,String field) { return c.getColumnIndex(field); }
     private static String columnText(Cursor c,String field) { int index=fieldIndex(c,field); return index<0||c.isNull(index)?null:c.getString(index); }
     private static long columnLong(Cursor c,String field,long fallback) { int index=fieldIndex(c,field); return index<0||c.isNull(index)?fallback:c.getLong(index); }
-    private static JSONObject mediaRow(Cursor c,String volume,int kind) throws Exception {
-        long id=c.getLong(c.getColumnIndexOrThrow("_id")); String identity=mediaID(volume,kind,id);
+    private static JSONObject mediaRow(Cursor c,String volume,int kind,String version) throws Exception {
+        long id=c.getLong(c.getColumnIndexOrThrow("_id")); String identity=mediaID(volume,kind,version,id);
         Uri uri=android.content.ContentUris.withAppendedId(collectionURI(volume,kind),id);
         long modified=columnLong(c,"date_modified",-1),created=columnLong(c,"date_added",-1),
             duration=columnLong(c,"duration",-1),width=columnLong(c,"width",0),height=columnLong(c,"height",0),
@@ -380,67 +421,151 @@ final class AndroidFileMedia {
         return object("identifier",identity,"kind",kind,"availability",0,"capabilities",MEDIA_QUERY|MEDIA_THUMBNAIL|MEDIA_DELETE|MEDIA_EDIT,
             "file",file,"metadata",metadata);
     }
-    private static JSONObject assetQuery(Pending p,JSONObject query) throws Exception {
-        JSONObject reply=new JSONObject();
-        int kinds=query.optInt("kinds",7); if(kinds==0) kinds=7;
-        String search=query.optString("search","").toLowerCase(java.util.Locale.ROOT);
-        String collection=query.optString("collection","");
-        Map<String,Integer> members=new HashMap<>();
-        if(!collection.isEmpty()) {
-            try(Cursor c=p.session.db.rawQuery("SELECT asset,position FROM members WHERE collection=?",new String[]{collection})) {
-                while(c.moveToNext()) members.put(c.getString(0),c.getInt(1));
-            }
-        }
-        ArrayList<JSONObject> assets=new ArrayList<>();
-        String before=revision(p.session);
-        for(String volume:MediaStore.getExternalVolumeNames(PALHost.context)) {
-            for(int kind:new int[]{PHOTO,VIDEO,AUDIO}) {
-                if((kinds&kind)==0) continue;
-                p.check();
-                String[] columns=kind==AUDIO?new String[]{"_id","_display_name","mime_type","_size","date_added","date_modified","title","artist","album","album_artist","duration","track","disc_number","genre"}:
-                    kind==VIDEO?new String[]{"_id","_display_name","mime_type","_size","date_added","date_modified","title","duration","width","height"}:
-                    new String[]{"_id","_display_name","mime_type","_size","date_added","date_modified","title","width","height"};
-                try(Cursor cursor=resolver().query(collectionURI(volume,kind),columns,"is_pending=0 AND is_trashed=0",null,"_id ASC",p.cancellation)) {
-                    if(cursor==null) continue;
-                    while(cursor.moveToNext()) {
-                        p.check(); JSONObject item=mediaRow(cursor,volume,kind);
-                        if(!collection.isEmpty()&&!members.containsKey(item.optString("identifier"))) continue;
-                        JSONObject metadata=item.getJSONObject("metadata"),file=item.getJSONObject("file");
-                        if(!search.isEmpty()&&!(file.optString("name")+" "+metadata.optString("title")+" "+metadata.optString("artist")+" "+metadata.optString("album")).toLowerCase(java.util.Locale.ROOT).contains(search)) continue;
-                        assets.add(item);
-                    }
-                } catch(SecurityException ignored) { /* only this media class is inaccessible */ }
-            }
-        }
-        // Content URIs granted by individual pickers also belong to the
-        // authorized catalog, including cloud items without a MediaStore row.
-        for(Grant grant:p.session.grants()) {
-            if((grant.access&READ)==0||(grant.access&DESCENDANTS)!=0) continue;
-            try {
-                JSONObject file=info(grant,grant.root); String mime=file.optString("mime");
-                int kind=mime.startsWith("image/")?PHOTO:mime.startsWith("video/")?VIDEO:mime.startsWith("audio/")?AUDIO:0;
-                String id="grant:"+grant.id;
-                if((kinds&kind)==0||(!collection.isEmpty()&&!members.containsKey(id))||
-                    (!search.isEmpty()&&!file.optString("name").toLowerCase(java.util.Locale.ROOT).contains(search))) continue;
-                if(assets.stream().anyMatch(item->file.optString("url").equals(item.optJSONObject("file").optString("url")))) continue;
-                assets.add(object("identifier",id,"kind",kind,"availability",0,"capabilities",MEDIA_QUERY|MEDIA_THUMBNAIL,
-                    "file",file,"metadata",object("fields",1,"title",file.optString("name"))));
-            } catch(Exception ignored) {}
-        }
-        if(!before.equals(revision(p.session))) throw new Failure(STALE);
-        int sort=query.optInt("sort"); Comparator<JSONObject> comparator;
-        switch(sort) {
+    private static String nativeGroup(String volume,String version,int kind,String group) {
+        if(group==null||group.isEmpty())return "";
+        return (kind==AUDIO?"album:":"bucket:")+volume+"|"+version+"|"+group;
+    }
+    private static Comparator<JSONObject> mediaComparator(JSONObject query,Map<String,Integer> members) {
+        Comparator<JSONObject> comparator;
+        switch(query.optInt("sort")) {
             case 1: comparator=Comparator.comparing(a->a.optJSONObject("file").optString("name"),String.CASE_INSENSITIVE_ORDER); break;
             case 2: comparator=Comparator.comparingLong(a->a.optJSONObject("metadata").optLong("created")); break;
             case 3: comparator=Comparator.comparingLong(a->a.optJSONObject("metadata").optLong("modified")); break;
             case 4: comparator=Comparator.comparingInt(a->members.getOrDefault(a.optString("identifier"),0)); break;
             default: comparator=Comparator.comparing(a->a.optString("identifier"));
         }
-        if(query.optBoolean("descending")) comparator=comparator.reversed();
-        assets.sort(comparator.thenComparing(a->a.optString("identifier")));
-        String fingerprint=before+":"+kinds+":"+search+":"+collection+":"+sort+":"+query.optBoolean("descending");
-        reply.put("assets",page(assets,query,reply,Integer.toHexString(fingerprint.hashCode())));
-        reply.put("revision",revisionNumber(p.session)); return reply;
+        if(query.optBoolean("descending"))comparator=comparator.reversed();
+        return comparator.thenComparing(a->a.optString("identifier"));
+    }
+    private static final class AssetPage {
+        final Comparator<JSONObject> comparator;
+        final java.util.PriorityQueue<JSONObject> items;
+        final String fingerprint;
+        final int limit;
+        JSONObject after;
+        AssetPage(JSONObject query,Comparator<JSONObject> comparator,String revision)throws Exception {
+            this.comparator=comparator;
+            limit=Math.min(1024,Math.max(1,query.optInt("limit",128)==0?128:query.optInt("limit",128)));
+            fingerprint=hex(MessageDigest.getInstance("SHA-256").digest((revision+"|"+query.optInt("kinds")+"|"+query.optString("search")+
+                "|"+query.optString("collection")+"|"+query.optInt("sort")+"|"+query.optBoolean("descending")).getBytes(StandardCharsets.UTF_8)));
+            items=new java.util.PriorityQueue<>(limit+2,comparator.reversed());
+            String cursor=query.optString("cursor");
+            if(!cursor.isEmpty()) {
+                int split=cursor.indexOf(':');
+                if(split<0||!cursor.substring(0,split).equals(fingerprint))throw new Failure(STALE);
+                try { after=new JSONObject(new String(android.util.Base64.decode(cursor.substring(split+1),android.util.Base64.URL_SAFE),StandardCharsets.UTF_8)); }
+                catch(Exception failure){throw new Failure(STALE);}
+            }
+        }
+        void add(JSONObject value) {
+            if(after!=null&&comparator.compare(value,after)<=0)return;
+            items.add(value);
+            if(items.size()>limit+1)items.poll();
+        }
+        void finish(JSONObject reply)throws Exception {
+            ArrayList<JSONObject> sorted=new ArrayList<>(items);sorted.sort(comparator);
+            JSONArray output=new JSONArray();
+            for(int i=0;i<Math.min(sorted.size(),limit);i++)output.put(sorted.get(i));
+            reply.put("assets",output);
+            if(sorted.size()>limit) {
+                JSONObject last=sorted.get(limit-1);
+                JSONObject key=object("identifier",last.optString("identifier"),
+                    "file",object("name",last.optJSONObject("file").optString("name")),
+                    "metadata",object("created",last.optJSONObject("metadata").optLong("created"),"modified",last.optJSONObject("metadata").optLong("modified")));
+                reply.put("cursor",fingerprint+":"+android.util.Base64.encodeToString(key.toString().getBytes(StandardCharsets.UTF_8),android.util.Base64.URL_SAFE|android.util.Base64.NO_WRAP));
+            }
+        }
+    }
+    private static JSONObject assetQuery(Pending p,JSONObject query) throws Exception {
+        JSONObject reply=new JSONObject();
+        int kinds=query.optInt("kinds",7); if(kinds==0)kinds=7;
+        String search=query.optString("search","").toLowerCase(java.util.Locale.ROOT);
+        String collection=query.optString("collection","");
+        boolean nativeCollection=collection.startsWith("album:")||collection.startsWith("bucket:");
+        if(nativeCollection){
+            String[] parts=collection.substring(collection.indexOf(':')+1).split("\\|",-1);
+            if(parts.length!=3)throw new Failure(INVALID);
+            if(!MediaStore.getExternalVolumeNames(PALHost.context).contains(parts[0]))throw new Failure(UNAVAILABLE);
+            if(!MediaStore.getVersion(PALHost.context,parts[0]).equals(parts[1]))throw new Failure(STALE);
+        }
+        Map<String,Integer> members=new HashMap<>();
+        if(!collection.isEmpty()&&!nativeCollection) {
+            try(Cursor c=p.session.db.rawQuery("SELECT asset,position FROM members WHERE collection=?",new String[]{collection})) {
+                while(c.moveToNext())members.put(c.getString(0),c.getInt(1));
+            }
+        }
+        String before=revision(p.session);
+        AssetPage page=new AssetPage(query,mediaComparator(query,members),before);
+        Map<String,JSONObject> selectedItems=new HashMap<>();
+        for(Grant grant:p.session.grants()) {
+            if((grant.access&READ)==0||(grant.access&DESCENDANTS)!=0)continue;
+            try {
+                JSONObject file=info(grant,grant.root); String mime=file.optString("mime");
+                int kind=mime.startsWith("image/")?PHOTO:mime.startsWith("video/")?VIDEO:mime.startsWith("audio/")?AUDIO:0;
+                String id="grant:"+grant.id;
+                if((kinds&kind)==0||nativeCollection||(!collection.isEmpty()&&!members.containsKey(id))||
+                    (!search.isEmpty()&&!file.optString("name").toLowerCase(java.util.Locale.ROOT).contains(search)))continue;
+                // Preserve individually granted picker items even when a cloud
+                // provider uses the media authority without a MediaStore row.
+                selectedItems.putIfAbsent(file.optString("url"),object("identifier",id,"kind",kind,"availability",0,
+                    "capabilities",MEDIA_QUERY|MEDIA_THUMBNAIL,"file",file,"metadata",object("fields",1,"title",file.optString("name"))));
+            } catch(Exception ignored) {}
+        }
+        for(String volume:MediaStore.getExternalVolumeNames(PALHost.context)) {
+            String version=MediaStore.getVersion(PALHost.context,volume);
+            for(int kind:new int[]{PHOTO,VIDEO,AUDIO}) {
+                if((kinds&kind)==0)continue;
+                p.check();
+                String[] columns=kind==AUDIO?new String[]{"_id","_display_name","mime_type","_size","date_added","date_modified","title","artist","album","album_artist","duration","track","disc_number","genre","album_id"}:
+                    kind==VIDEO?new String[]{"_id","_display_name","mime_type","_size","date_added","date_modified","title","duration","width","height","bucket_id"}:
+                    new String[]{"_id","_display_name","mime_type","_size","date_added","date_modified","title","width","height","bucket_id"};
+                try(Cursor cursor=resolver().query(collectionURI(volume,kind),columns,"is_pending=0 AND is_trashed=0",null,"_id ASC",p.cancellation)){
+                    if(cursor==null)continue;
+                    while(cursor.moveToNext()){
+                        p.check();
+                        if(nativeCollection&&!collection.equals(nativeGroup(volume,version,kind,columnText(cursor,kind==AUDIO?"album_id":"bucket_id"))))continue;
+                        JSONObject item=mediaRow(cursor,volume,kind,version);
+                        if(!collection.isEmpty()&&!nativeCollection&&!members.containsKey(item.optString("identifier")))continue;
+                        JSONObject metadata=item.getJSONObject("metadata"),file=item.getJSONObject("file");
+                        selectedItems.remove(file.optString("url"));
+                        if(!search.isEmpty()&&!(file.optString("name")+" "+metadata.optString("title")+" "+metadata.optString("artist")+" "+metadata.optString("album")).toLowerCase(java.util.Locale.ROOT).contains(search))continue;
+                        page.add(item);
+                    }
+                }catch(SecurityException ignored){/* this media class is inaccessible */}
+            }
+        }
+        for(JSONObject selected:selectedItems.values())page.add(selected);
+        if(!before.equals(revision(p.session)))throw new Failure(STALE);
+        page.finish(reply);reply.put("revision",revisionNumber(p.session));return reply;
+    }
+    private static JSONObject collectionQuery(Pending p,JSONObject query)throws Exception {
+        String before=revision(p.session);
+        List<JSONObject> items=new ArrayList<>();
+        try(Cursor c=p.session.db.rawQuery("SELECT id,name,kind FROM collections ORDER BY name,id",null)){
+            while(c.moveToNext())items.add(object("identifier",c.getString(0),"name",c.getString(1),"kind",c.getInt(2),"capabilities",MEDIA_COLLECTIONS,"owned",true));
+        }
+        int kinds=query.optInt("kinds",7);if(kinds==0)kinds=7;
+        Set<String> seen=new HashSet<>();
+        for(String volume:MediaStore.getExternalVolumeNames(PALHost.context)){
+            String version=MediaStore.getVersion(PALHost.context,volume);
+            for(int kind:new int[]{PHOTO,VIDEO,AUDIO}){
+                if((kinds&kind)==0)continue;
+                String group=kind==AUDIO?"album_id":"bucket_id",name=kind==AUDIO?"album":"bucket_display_name";
+                try(Cursor c=resolver().query(collectionURI(volume,kind),new String[]{group,name},"is_pending=0 AND is_trashed=0",null,null,p.cancellation)){
+                    if(c==null)continue;
+                    while(c.moveToNext()){
+                        p.check();String id=nativeGroup(volume,version,kind,c.getString(0));String title=c.getString(1);
+                        if(id.isEmpty()||title==null||!seen.add(id))continue;
+                        items.add(object("identifier",id,"name",title,"kind",0,"capabilities",MEDIA_QUERY,"owned",false));
+                    }
+                }catch(SecurityException ignored){}
+            }
+        }
+        if(!before.equals(revision(p.session)))throw new Failure(STALE);
+        String search=query.optString("search").toLowerCase(java.util.Locale.ROOT);
+        if(!search.isEmpty())items.removeIf(i->!i.optString("name").toLowerCase(java.util.Locale.ROOT).contains(search));
+        items.sort(Comparator.<JSONObject,String>comparing(i->i.optString("name"),String.CASE_INSENSITIVE_ORDER).thenComparing(i->i.optString("identifier")));
+        JSONObject result=new JSONObject();result.put("collections",page(items,query,result,hex(MessageDigest.getInstance("SHA-256").digest((before+"|"+search+"|"+kinds).getBytes(StandardCharsets.UTF_8)))));return result;
     }
     private static Uri assetUri(Session s,String id,int required) throws Exception {
         if(id.startsWith("grant:")) {
@@ -453,6 +578,7 @@ final class AndroidFileMedia {
     private static JSONObject mutateCollection(Pending p,JSONObject data) throws Exception {
         Session s=p.session; int op=data.getInt("operation");
         String collection=data.optString("collection"), asset=data.optString("asset"),name=data.optString("name");
+        if(collection.startsWith("album:")||collection.startsWith("bucket:"))throw new Failure(UNSUPPORTED);
         JSONObject result=new JSONObject(); s.db.beginTransaction();
         try {
             switch(op) {
@@ -489,13 +615,7 @@ final class AndroidFileMedia {
         JSONObject query=input.optJSONObject("query"); if(query==null) query=new JSONObject();
         switch(op) {
             case 0:return assetQuery(p,query);
-            case 1: {
-                List<JSONObject> items=new ArrayList<>();
-                try(Cursor c=p.session.db.rawQuery("SELECT id,name,kind FROM collections ORDER BY name,id",null)) {
-                    while(c.moveToNext()) items.add(object("identifier",c.getString(0),"name",c.getString(1),"kind",c.getInt(2),"capabilities",MEDIA_COLLECTIONS,"owned",true));
-                }
-                JSONObject result=new JSONObject();result.put("collections",page(items,query,result,Long.toString(p.session.revision())));return result;
-            }
+            case 1:return collectionQuery(p,query);
             case 5:return object("revision",revisionNumber(p.session));
             case 6: {
                 Uri uri=assetUri(p.session,input.getString("asset"),READ);
@@ -506,6 +626,7 @@ final class AndroidFileMedia {
                 finally { bitmap.recycle(); }
             }
             case 7: {
+                if(input.optJSONObject("destination")!=null)throw new Failure(UNSUPPORTED);
                 JSONObject file=input.optJSONObject("file"); authorized(p.session,file,READ);
                 Uri source=url(file); String mime=resolver().getType(source);
                 if(mime==null) throw new Failure(UNSUPPORTED);
@@ -663,7 +784,7 @@ final class AndroidFileMedia {
                         issued.add(grant);items.put(info(grant,grant.root));
                     }
                 } catch(Exception failure) { for(Grant grant:issued)p.session.temporary.remove(grant.id);throw failure; }
-                p.finish(SUCCESS,object("items",items));notifyChanged(p.session);
+                p.session.change();p.finish(SUCCESS,object("items",items));notifyChanged(p.session);
             } catch(Exception failure){finishFailure(p,failure);}
         });
         return true;
@@ -742,8 +863,10 @@ final class AndroidFileMedia {
                 else reply=mediaOperation(p,input);
                 if(reply!=null) {
                     if(channel.equals("media"))reply.put("revision",revisionNumber(s));
+                    else if(input.optInt("operation")>=2&&input.optInt("operation")<=10)s.change();
                     p.finish(SUCCESS,reply);
-                    if(channel.equals("media")&&input.optInt("operation")>=7)notifyChanged(s);
+                    if((channel.equals("media")&&input.optInt("operation")>=7)||
+                        (channel.equals("files")&&input.optInt("operation")>=2&&input.optInt("operation")<=10))notifyChanged(s);
                 }
             } catch(Exception failure){finishFailure(p,failure);}
         });
