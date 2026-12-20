@@ -13,11 +13,16 @@ esac
 ${CC:-cc} -Wall -Wextra -Werror -Iinclude $(pkg-config --cflags sdl3) \
     Loader/tkp_loader.c Tests/linux_tests.c -o .build/linux-tests/linux_tests \
     $(pkg-config --libs sdl3) ${dl[@]+"${dl[@]}"}
+"${CC:-cc}" -Wall -Wextra -Werror -pthread -Iinclude $(pkg-config --cflags sdl3) \
+    Loader/tkp_loader.c Tests/sdl_scenes_tests.c -o .build/linux-tests/sdl_scenes_tests \
+    $(pkg-config --libs sdl3) ${dl[@]+"${dl[@]}"}
 SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy .build/linux-tests/linux_tests "$bin/libTunkiPlatformLinux.$suffix" linux
+SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy .build/linux-tests/sdl_scenes_tests "$bin/libTunkiPlatformLinux.$suffix"
 if [ "$(uname)" = Linux ]; then Scripts/test-file-provider.sh "$bin/libTunkiPlatformLinux.$suffix" portal; fi
 swift build --product TunkiPlatformSDL --traits SDL
 bin=$(swift build --show-bin-path --traits SDL)
 SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy .build/linux-tests/linux_tests "$bin/libTunkiPlatformSDL.$suffix" sdl
+SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy .build/linux-tests/sdl_scenes_tests "$bin/libTunkiPlatformSDL.$suffix"
 swift build --product TunkiPlatformLinux --traits LinuxCore
 bin=$(swift build --show-bin-path --traits LinuxCore)
 .build/linux-tests/linux_tests "$bin/libTunkiPlatformLinux.$suffix" headless
@@ -31,6 +36,7 @@ swift build --product TunkiPlatformLinux --traits Linux
 swift build --product TunkiPlatformChromeOS --traits ChromeOS
 bin=$(swift build --show-bin-path --traits ChromeOS)
 SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy .build/linux-tests/linux_tests "$bin/libTunkiPlatformChromeOS.$suffix" chromeos
+SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy .build/linux-tests/sdl_scenes_tests "$bin/libTunkiPlatformChromeOS.$suffix"
 swift build --product TunkiPlatformChromeOS --disable-default-traits
 bin=$(swift build --show-bin-path --disable-default-traits)
 .build/linux-tests/linux_tests "$bin/libTunkiPlatformChromeOS.$suffix" disabled

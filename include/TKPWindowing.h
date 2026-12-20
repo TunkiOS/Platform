@@ -113,7 +113,9 @@ typedef struct TKPNativeSurface {
 
 /** Synchronous invalidation on the native surface-owning thread. Stop all
  * rendering to this lease and release it before returning. It must not
- * wait for the PAL event pump or initiate UI calls. */
+ * wait for the PAL event pump or initiate UI calls. Release may occur on
+ * a renderer thread during invalidation. Keep its callback context alive
+ * until any concurrent invalidation callback returns. */
 typedef void (*TKPSurfaceInvalidation)(void *context, TKPSurfaceLeaseRef lease);
 
 typedef struct TKPWindowingHandler {
