@@ -185,6 +185,16 @@ static bool native_instance_reply(NativeRequest *request, CFTypeRef payload, boo
     return true;
 }
 
+static void native_instance_invalidate(NativeDevice *device) {
+    bool hadInstances = CFDictionaryGetCount(device->instances) != 0;
+    device->instanceEpoch = ++native_instance_epoch;
+    CFDictionaryRemoveAllValues(device->instances);
+    CFDictionaryRemoveAllValues(device->services);
+    CFDictionaryRemoveAllValues(device->characteristics);
+    if (hadInstances && native_gatt_handler.databaseInvalidated)
+        native_gatt_handler.databaseInvalidated(native_gatt_handler.context, device->identifier);
+}
+
 static void native_instance_notification(NativeDevice *device, int64_t handle, CFTypeRef value) {
     if (handle <= 0 || handle > UINT16_MAX) return;
     TKPGATTAttributeID instance = (device->instanceEpoch << 16) | (uint16_t)handle;
@@ -203,11 +213,7 @@ static void native_instance_notification(NativeDevice *device, int64_t handle, C
     if (changed && generation == bluetooth_generation) {
         device = native_find(identifier);
         if (device && device->instanceEpoch == (instance >> 16)) {
-            device->instanceEpoch = ++native_instance_epoch;
-            CFDictionaryRemoveAllValues(device->instances);
-            CFDictionaryRemoveAllValues(device->services);
-            CFDictionaryRemoveAllValues(device->characteristics);
-            if (native_gatt_handler.databaseInvalidated) native_gatt_handler.databaseInvalidated(native_gatt_handler.context, identifier);
+            native_instance_invalidate(device);
         }
     }
     free(identifier);
