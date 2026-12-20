@@ -6,6 +6,7 @@
 #include "TKPBluetooth.h"
 #include "TKPDesktop.h"
 #include "TKPDisplay.h"
+#include "TKPMetal.h"
 #include "TKPMonitors.h"
 #include "TKPScenes.h"
 #include "TKPInput.h"
@@ -40,6 +41,9 @@ BEGINS_WITH_SIZE(TKPWindowConfig);
 BEGINS_WITH_SIZE(TKPDisplayInfo);
 BEGINS_WITH_SIZE(TKPInterface);
 BEGINS_WITH_SIZE(TKPDisplayInterface);
+BEGINS_WITH_SIZE(TKPMetalInterface);
+_Static_assert(sizeof(TKPMetalSize) == 24 && sizeof(TKPMetalRegion) == 48, "Metal coordinates are 64 bits");
+_Static_assert(sizeof(TKPMetalOperations) == 126 * sizeof(void (*)(void)), "Metal v1 operation count");
 BEGINS_WITH_SIZE(TKPMonitorMode);
 BEGINS_WITH_SIZE(TKPMonitorInfo);
 BEGINS_WITH_SIZE(TKPMonitorSnapshot);
@@ -122,6 +126,7 @@ VERSION_SECOND(TKPInterface);
 VERSION_SECOND(TKPFilesInterface);
 VERSION_SECOND(TKPMediaLibraryInterface);
 VERSION_SECOND(TKPDisplayInterface);
+VERSION_SECOND(TKPMetalInterface);
 VERSION_SECOND(TKPMonitorsInterface);
 VERSION_SECOND(TKPScenesInterface);
 VERSION_SECOND(TKPStorageInterface);
