@@ -108,6 +108,9 @@ typedef TKP_ENUM(int32_t, TKPStatus) {
     kTKPStatusInvalid = 2,
     kTKPStatusNoMemory = 3,
     kTKPStatusUnavailable = 4,
+    kTKPStatusPermissionDenied = 5,
+    kTKPStatusCanceled = 6,
+    kTKPStatusStale = 7,
 };
 
 /** A point, a size and a rectangle, in points. */
@@ -160,7 +163,7 @@ typedef TKP_ENUM(int32_t, TKPEventType) {
     kTKPEventWindowScaleChanged = 6,
     /** The window became hidden behind others or shown again. */
     kTKPEventWindowVisibility = 7,
-    /** A display was added, removed or changed; ask `displayCount` and `displayInfo` again. */
+    /** A display was added, removed or changed; query monitor snapshot or `displayCount` and `displayInfo` again. */
     kTKPEventDisplaysChanged = 8,
     kTKPEventPointer = 10,
     kTKPEventScroll = 11,
