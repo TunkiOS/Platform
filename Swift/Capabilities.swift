@@ -20,6 +20,8 @@ public enum PlatformCapability: String {
     case midi
     case log
     case permissions
+    case files
+    case media
 }
 
 /// Frame timing for a display, in step with its refresh.
@@ -71,6 +73,8 @@ extension CPlatform {
         case .midi: (name, version) = (kTKPMIDIExtension, UInt32(kTKPMIDIVersion))
         case .log: (name, version) = (kTKPLogExtension, UInt32(kTKPLogVersion))
         case .permissions: (name, version) = (kTKPPermissionsExtension, UInt32(kTKPPermissionsVersion))
+        case .files: (name, version) = (kTKPFilesExtension, UInt32(kTKPFilesVersion))
+        case .media: (name, version) = (kTKPMediaExtension, UInt32(kTKPMediaVersion))
         }
         return extensionTable(name, version) != nil
     }
