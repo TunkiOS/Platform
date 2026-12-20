@@ -70,6 +70,11 @@ xrandr --output DUMMY0 --mode 1024x768 --primary --output DUMMY1 --mode 800x600 
 xrandr --listmonitors
 SDL_VIDEODRIVER=x11 timeout 60 "$test_binary" "$library" --two
 
+# Native RandR output changes must be exercised against the X server.
+cmake -S . -B "$work/randr" -G Ninja -DTKP_PLATFORM=POSIX -DTKP_BUILD_SDL=ON -DTKP_XRANDR=ON
+cmake --build "$work/randr" --target TKPSDL tkp_randr_tests
+SDL_VIDEODRIVER=x11 timeout 60 "$work/randr/tkp_randr_tests" "$work/randr/libTunkiPlatformSDL.so"
+
 # Weston nested in Xvfb supplies two Wayland outputs without a GPU.
 Xvfb -displayfd 3 -screen 0 1920x1080x24 -nolisten tcp -ac \
     3>"$work/xvfb-display" >"$work/xvfb.log" 2>&1 &
