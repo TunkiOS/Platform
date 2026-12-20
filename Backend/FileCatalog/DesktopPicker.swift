@@ -18,6 +18,7 @@ extension SharedFileCatalog {
         value.size = UInt32(MemoryLayout<TKPDesktopInterface>.size)
         value.version = UInt32(kTKPDesktopVersion)
         value.start = { handler in
+            CallbackQueue.shared.start()
             guard let handler, handler.pointee.size >= 4 else { return .invalid }
             if let start = desktopBase?.pointee.start {
                 let status = start(handler); guard status == .success else { return status }
