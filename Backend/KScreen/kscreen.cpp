@@ -81,6 +81,7 @@ QString kwinOwner() {
 }
 
 bool initializeQt() {
+    if (qEnvironmentVariable("XDG_SESSION_TYPE") == QStringLiteral("x11")) return false;
     if (QCoreApplication::instance()) {
         auto *application = qobject_cast<QGuiApplication *>(QCoreApplication::instance());
         return application && application->thread() == QThread::currentThread() &&
