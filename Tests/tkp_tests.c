@@ -184,7 +184,7 @@ int main(void) {
     platform->free(text);
     CHECK(platform->clipboardSetText(NULL) == kTKPStatusInvalid);
 
-    TKPDisplayInfo info;
+    TKPDisplayInfo info = { .size = sizeof info };
     CHECK(platform->displayCount() >= 1 && platform->displayInfo(0, &info) == kTKPStatusSuccess && info.scale > 0);
     CHECK(platform->displayInfo(99, &info) == kTKPStatusInvalid);
 
