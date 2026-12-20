@@ -639,10 +639,10 @@ persistence. Other X11 sessions retain the RandR provider.
 On KDE Plasma Wayland, enable `KScreenMonitorConfiguration` or CMake
 `TKP_KSCREEN=ON`. It requires Qt 6 and KF6Screen 6.3 or newer and uses the
 public KScreen API under the active KWin session. It reports and validates
-native modes, layout, scale, rotation, primary output, enable and full desktop
+native modes, layout, scale, rotation, primary output, enable and native desktop
 mirroring where KWin permits these operations. Plasma 6.3 represents a
-mirrored desktop through matching logical output bounds; incompatible aspect
-ratios are rejected. KWin stores successful changes, so the PAL supports
+mirrored desktop through overlapping logical output bounds. Different aspect
+ratios display a centered subset of the source desktop. KWin stores successful changes, so the PAL supports
 explicit persistent requests and validation. Temporary and rollback operations
 are unavailable through this API.
 
