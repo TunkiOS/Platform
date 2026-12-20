@@ -255,5 +255,12 @@ if let selected = Context.environment["TKP_CMAKE_PROVIDER"] {
     if let target = providers[selected], package.targets.contains(where: { $0.name == target }) {
         package.products.removeAll { $0.name == "TunkiPlatform" }
         package.products.append(.library(name: "TunkiPlatform", type: .dynamic, targets: [target]))
+        if selected == "Android", let map = Context.environment["TKP_ANDROID_EXPORT_MAP"],
+           let provider = package.targets.first(where: { $0.name == target }) {
+            // Apply the ELF export map to the Android target only, excluding host macros.
+            provider.linkerSettings = (provider.linkerSettings ?? []) + [
+                .unsafeFlags(["-Xlinker", "--version-script=" + map, "-Xlinker", "--undefined-version"], .when(platforms: [.android]))
+            ]
+        }
     }
 }
