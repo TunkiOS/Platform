@@ -7,6 +7,13 @@
  * systems they are the platform's own, and the caller sees none of that.
  * Handler callbacks run inside `pumpEvents`. A platform may leave a member
  * null when it lacks that service.
+ *
+ * Version 2 adds the application's dock tile: the icon that stands for the
+ * running application in a dock, taskbar or launcher. Its badge, attention
+ * requests and picture are members at the end of the table, its menu is the
+ * one `setMenu` sets with `kTKPMenuDock`, and the handler gains
+ * `dockMenuWillOpen` and `reopenRequested`. A platform that has no dock, or
+ * no way to change one, leaves these members null.
  */
 #ifndef TKP_DESKTOP_H
 #define TKP_DESKTOP_H
@@ -19,6 +26,11 @@ extern "C" {
 
 #define kTKPDesktopExtension "org.tunki.desktop"
 #define kTKPDesktopVersion 1
+/** The version whose table and handler end with the dock tile's members. */
+#define kTKPDesktopDockVersion 2
+
+/** The menu number of the application's dock tile menu, for `setMenu`; status items cannot use it. */
+#define kTKPMenuDock 0xFFFFFFFFu
 
 /** The colour scheme the person prefers. */
 typedef TKP_ENUM(int32_t, TKPColorScheme) {
@@ -39,6 +51,14 @@ typedef TKP_ENUM(int32_t, TKPMediaKey) {
     kTKPMediaKeyNext = 1,
     kTKPMediaKeyPrevious = 2,
     kTKPMediaKeyStop = 3,
+};
+
+/** How strongly the application asks for the person's attention. */
+typedef TKP_ENUM(int32_t, TKPAttentionKind) {
+    /** Asks once, for example with a short bounce or a highlight. */
+    kTKPAttentionInformational = 0,
+    /** Keeps asking until the application becomes active or the request is cancelled. */
+    kTKPAttentionCritical = 1,
 };
 
 /** A notification to show. Strings are copied before the call returns. */
@@ -88,6 +108,22 @@ typedef struct TKPDesktopHandler {
     void (*dialogFinished)(void *context, uint64_t request, const char *const *paths, size_t count, TKPStatus status);
     /** The system is about to sleep (`true`) or has woken (`false`). */
     void (*sleepChanged)(void *context, bool sleeping);
+
+    /* Version 2 (kTKPDesktopDockVersion). */
+    /**
+     * The dock tile's menu is about to be shown. The application may call
+     * `setMenu(kTKPMenuDock, ...)` from here to bring it up to date; a
+     * platform that asks waits for this call to return before it shows the
+     * menu, and one that does not ask shows the menu last set.
+     */
+    void (*dockMenuWillOpen)(void *context);
+    /**
+     * The person activated the application's dock tile while the
+     * application was running, as a request to bring it forward or to show
+     * a window when it has none. The platform does not know whether it has
+     * windows; the application decides.
+     */
+    void (*reopenRequested)(void *context);
 } TKPDesktopHandler;
 
 typedef struct TKPDesktopInterface {
@@ -122,7 +158,14 @@ typedef struct TKPDesktopInterface {
     /** Shows a file in the system's file manager. */
     TKPStatus (*revealFile)(const char *path);
 
-    /** The application's menu bar, or the menu of a status item (`menu` is a number the application chooses; zero is the menu bar). Replaces what was set. */
+    /**
+     * The application's menu bar, the menu of a status item (`menu` is a
+     * number the application chooses; zero is the menu bar), or with
+     * `kTKPMenuDock` the menu of the application's dock tile, where a
+     * platform with a dock tile shows it along with its own entries. Replaces
+     * what was set; a count of zero removes it. Choices are reported to
+     * `menuItemChosen` with the same number.
+     */
     TKPStatus (*setMenu)(uint32_t menu, const TKPMenuItem *items, size_t count);
     /** A status item (tray icon) with a picture of `width` × `height` BGRA pixels and a tip; its menu is the one with the same number. */
     TKPStatus (*setStatusItem)(uint32_t menu, const void *bgra, uint32_t width, uint32_t height, const char *tooltip);
@@ -131,6 +174,34 @@ typedef struct TKPDesktopInterface {
     /** What is playing, for the system's media controls; strings are copied. */
     TKPStatus (*setNowPlaying)(const char *title, const char *artist, double duration, double position, bool playing);
     void (*clearNowPlaying)(void);
+
+    /* Version 2 (kTKPDesktopDockVersion): the application's dock tile. */
+    /**
+     * A short label on the dock tile, such as "3" or "!"; null or an empty
+     * string removes it. A platform that can only show a count shows a label
+     * that is a whole number as that count, removes the badge for any other
+     * label and returns `kTKPStatusUnsupported`.
+     */
+    TKPStatus (*setBadge)(const char *label);
+    /**
+     * Asks for the person's attention through the dock tile, and puts a
+     * token for the request in `token`. A request ends when the application
+     * becomes active, or when its token is passed to `cancelAttention`; an
+     * unknown or finished token is ignored. A platform that cannot tell when
+     * the application becomes active keeps a critical request until it is
+     * cancelled.
+     */
+    TKPStatus (*requestAttention)(TKPAttentionKind kind, uint64_t *token);
+    void (*cancelAttention)(uint64_t token);
+    /**
+     * A picture drawn on the dock tile in place of the application's icon,
+     * such as a progress gauge: `width` × `height` BGRA pixels,
+     * premultiplied, copied before the call returns. It may be set at any
+     * time, with or without windows; null restores the application's icon.
+     * This is the application's tile, apart from the windowing extension's
+     * `setIcon`, which belongs to one window.
+     */
+    TKPStatus (*setDockPicture)(const void *bgra, uint32_t width, uint32_t height);
 } TKPDesktopInterface;
 
 #ifdef __cplusplus
