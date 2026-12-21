@@ -64,7 +64,7 @@ each its own table and header, and null when it has none:
 | `org.tunki.network` | `TKPNetwork.h` | A TCP listener and non-blocking streams on the event loop, and advertising a service on the local network |
 | `org.tunki.wifi` | `TKPWiFi.h` | Interfaces, power, scanning, joining and the current network; what Core WLAN is built on |
 | `org.tunki.windowing` | `TKPWindowing.h` | Window states, size limits, parents and popups, icons, cursors, pointer lock, typed clipboard data and drops |
-| `org.tunki.desktop` | `TKPDesktop.h` | Notifications, appearance, power and idle, file and link dialogs, menus and status items, media keys and now playing; from version 2, the application's dock tile |
+| `org.tunki.desktop` | `TKPDesktop.h` | Notifications, appearance, power and idle, file and link dialogs, menus and status items, media keys and now playing; the application's dock tile |
 | `org.tunki.secrets` | `TKPSecrets.h` | Small values the system keeps encrypted |
 | `org.tunki.location` | `TKPLocation.h` | The device's position and the permission for it |
 | `org.tunki.accessibility` | `TKPAccessibility.h` | An element tree for assistive technology, with its actions |
@@ -163,7 +163,7 @@ without linking SDL3 or DBus.
 The desktop and Wi-Fi tables currently expose subsets of their services.
 Their other function pointers are null.
 
-The Linux desktop table is version 2 and carries the dock tile. Its badge and
+The Linux desktop table carries the dock tile. Its badge and
 attention requests go out as `Update` signals of Unity's
 `com.canonical.Unity.LauncherEntry` on the session bus, which docks and
 launchers such as Ubuntu's dock and Dash to Dock follow. The entry names the application as
@@ -428,8 +428,8 @@ discovery through the `org.puredarwin.bluetoothd` service and its line-based
 command interface.
 
 Desktop notifications, the remaining desktop services, location, accessibility
-and MIDI on Darwin still require providers. The Darwin desktop table stays at
-version 1 with the dock tile's members null: on a Mac the dock tile is
+and MIDI on Darwin still require providers. The Darwin desktop table leaves the
+dock tile's members null: on a Mac the dock tile is
 AppKit's, which this provider does not link. Services missing from the SDK or
 system daemon can be left disabled. On macOS, `Scripts/test-darwin.sh` checks
 trait gating, the loader, timers, headless surfaces and service validation.
