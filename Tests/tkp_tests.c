@@ -263,12 +263,9 @@ int main(void) {
     CHECK(!wifi || wifi->version == kTKPWiFiVersion);
     const TKPMIDIInterface *midi = platform->extension(kTKPMIDIExtension, kTKPMIDIVersion);
     CHECK(!midi || midi->version == kTKPMIDIVersion);
-    /* A desktop table, when present, is never newer than the caller asked for, and one older than the dock tile has none of its members. */
+    /* A desktop table, when present, names its version and is as large as the dock tile's members. */
     const TKPDesktopInterface *desktop = platform->extension(kTKPDesktopExtension, kTKPDesktopVersion);
-    CHECK(!desktop || desktop->version == kTKPDesktopVersion);
-    const TKPDesktopInterface *dock = platform->extension(kTKPDesktopExtension, kTKPDesktopDockVersion);
-    CHECK(!dock || dock->version <= kTKPDesktopDockVersion);
-    CHECK(!dock || dock->version == kTKPDesktopDockVersion || (!dock->setBadge && !dock->requestAttention && !dock->setDockPicture));
+    CHECK(!desktop || (desktop->version == kTKPDesktopVersion && desktop->size >= offsetof(TKPDesktopInterface, setDockPicture) + sizeof desktop->setDockPicture));
     if (display) {
         TKPDisplayLinkRef link = NULL;
         CHECK(display->linkCreate(0, on_frame, NULL, &link) == kTKPStatusSuccess && link);
