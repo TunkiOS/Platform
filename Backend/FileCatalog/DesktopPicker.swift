@@ -16,8 +16,7 @@ extension SharedFileCatalog {
         desktopURL = openURL
         var value = base?.pointee ?? TKPDesktopInterface()
         value.size = UInt32(MemoryLayout<TKPDesktopInterface>.size)
-        // The picker adds to the table it wraps, so it keeps that table's version.
-        value.version = max(base?.pointee.version ?? 0, UInt32(kTKPDesktopVersion))
+        value.version = UInt32(kTKPDesktopVersion)
         value.start = { handler in
             CallbackQueue.shared.start()
             guard let handler, handler.pointee.size >= 4 else { return .invalid }
