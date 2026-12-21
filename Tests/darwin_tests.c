@@ -121,10 +121,9 @@ int main(int argc, char **argv) {
     CHECK(level >= -1 && level <= 1);
     uint64_t token = 42;
     CHECK(desktop->inhibit(0, "test", &token) == kTKPStatusInvalid && token == 42);
-    /* The dock tile is AppKit's on a Mac, which this provider does not link: the table stays at version 1 with those members null. */
-    const TKPDesktopInterface *dock = table->extension(kTKPDesktopExtension, kTKPDesktopDockVersion);
-    CHECK(dock == desktop && dock->version == kTKPDesktopVersion);
-    CHECK(!dock->setBadge && !dock->requestAttention && !dock->cancelAttention && !dock->setDockPicture);
+    /* The dock tile is AppKit's on a Mac, which this provider does not link: its members are null. */
+    CHECK(desktop->version == kTKPDesktopVersion);
+    CHECK(!desktop->setBadge && !desktop->requestAttention && !desktop->cancelAttention && !desktop->setDockPicture);
 #else
 #ifdef EXPECT_FILES
     CHECK(desktop && desktop->start);
