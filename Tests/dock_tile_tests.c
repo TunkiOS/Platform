@@ -56,8 +56,8 @@ int main(int argc, char **argv) {
     const TKPWindowingInterface *windowing = core->extension(kTKPWindowingExtension, kTKPWindowingVersion);
     CHECK(windowing && windowing->setApplicationId);
     windowing->setApplicationId("org.tunki.DockTest");
-    desktop = core->extension(kTKPDesktopExtension, kTKPDesktopDockVersion);
-    CHECK(desktop && desktop->version == kTKPDesktopDockVersion && desktop->setBadge && desktop->setMenu);
+    desktop = core->extension(kTKPDesktopExtension, kTKPDesktopVersion);
+    CHECK(desktop && desktop->version == kTKPDesktopVersion && desktop->setBadge && desktop->setMenu);
     TKPDesktopHandler handler = {.size = sizeof handler, .menuItemChosen = chosen, .dockMenuWillOpen = will_open};
     CHECK(desktop->start(&handler) == kTKPStatusSuccess);
 
