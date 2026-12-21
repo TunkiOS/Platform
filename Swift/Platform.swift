@@ -116,6 +116,8 @@ public protocol Platform: AnyObject {
     func clipboardText() throws(PlatformError) -> String?
     /// Puts text on the clipboard.
     func setClipboardText(_ text: String) throws(PlatformError)
+    /// The application's icon in a dock or launcher, reporting to `events` inside `pumpEvents`. A platform without one throws `.unsupported`, which is what a conformer gets unless it provides its own.
+    func dockTile(_ events: @escaping (DockTileEvent) -> Void) throws(PlatformError) -> PlatformDockTile
 }
 
 /// A platform behind a `TKPInterface` table.
