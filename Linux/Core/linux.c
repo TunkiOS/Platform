@@ -44,18 +44,6 @@ static const void *windowing_extension(uint32_t version) {
     return &windowing;
 }
 
-/* A caller built for an older desktop table gets the part it knows, marked
- * with its version, so the table it sees is never newer than it asked for. */
-static TKPDesktopInterface linux_desktop_v1, chromeos_desktop_v1;
-
-static const void *desktop_extension(const TKPDesktopInterface *desktop, TKPDesktopInterface *older, uint32_t version) {
-    if (version >= desktop->version) return desktop;
-    *older = *desktop;
-    older->version = kTKPDesktopVersion;
-    older->size = (uint32_t)offsetof(TKPDesktopInterface, setBadge);
-    return older;
-}
-
 void TKPLinuxSetDBusExtensions(const TKPDesktopInterface *desktop, const TKPWiFiInterface *wifi) {
     linux_services.desktop = desktop;
     linux_services.wifi = wifi;
@@ -83,10 +71,9 @@ void TKPChromeOSSetFileExtensions(const TKPFilesInterface *files, const TKPMedia
     set_file_extensions(&chromeos_services, files, media, desktop, shutdown);
 }
 
-static const void *service_extension(const TKPLinuxExtensions *services, TKPDesktopInterface *older,
-                                     const char *name, uint32_t version) {
+static const void *service_extension(const TKPLinuxExtensions *services, const char *name, uint32_t version) {
     if (!name || !version) return NULL;
-    if (services->desktop && strcmp(name, kTKPDesktopExtension) == 0) return desktop_extension(services->desktop, older, version);
+    if (services->desktop && strcmp(name, kTKPDesktopExtension) == 0) return services->desktop;
     if (services->wifi && strcmp(name, kTKPWiFiExtension) == 0) {
         if (version == kTKPWiFiJoinModesVersion) return services->wifiJoinModes;
         return version == kTKPWiFiVersion ? services->wifi : NULL;
@@ -104,10 +91,10 @@ static const void *service_extension(const TKPLinuxExtensions *services, TKPDesk
 }
 
 static const void *linux_extension(const char *name, uint32_t version) {
-    return service_extension(&linux_services, &linux_desktop_v1, name, version);
+    return service_extension(&linux_services, name, version);
 }
 static const void *chromeos_extension(const char *name, uint32_t version) {
-    return service_extension(&chromeos_services, &chromeos_desktop_v1, name, version);
+    return service_extension(&chromeos_services, name, version);
 }
 static void linux_shutdown(void) {
     if (linux_services.fileShutdown) linux_services.fileShutdown();
