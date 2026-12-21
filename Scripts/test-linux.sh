@@ -18,7 +18,10 @@ ${CC:-cc} -Wall -Wextra -Werror -Iinclude $(pkg-config --cflags sdl3) \
     $(pkg-config --libs sdl3) ${dl[@]+"${dl[@]}"}
 SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy .build/linux-tests/linux_tests "$bin/libTunkiPlatformLinux.$suffix" linux
 SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy .build/linux-tests/sdl_scenes_tests "$bin/libTunkiPlatformLinux.$suffix"
-if [ "$(uname)" = Linux ]; then Scripts/test-file-provider.sh "$bin/libTunkiPlatformLinux.$suffix" portal; fi
+if [ "$(uname)" = Linux ]; then
+    Scripts/test-file-provider.sh "$bin/libTunkiPlatformLinux.$suffix" portal
+    Scripts/test-dock-tile.sh "$bin/libTunkiPlatformLinux.$suffix"
+fi
 swift build --product TunkiPlatformSDL --traits SDL
 bin=$(swift build --show-bin-path --traits SDL)
 SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy .build/linux-tests/linux_tests "$bin/libTunkiPlatformSDL.$suffix" sdl
