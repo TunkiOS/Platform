@@ -100,6 +100,11 @@ BEGINS_WITH_SIZE(TKPWiFiInterface);
 BEGINS_WITH_SIZE(TKPWindowingInterface);
 BEGINS_WITH_SIZE(TKPDesktopInterface);
 BEGINS_WITH_SIZE(TKPDesktopHandler);
+/* The dock tile's members begin immediately after the version 1 table and handler. */
+_Static_assert(offsetof(TKPDesktopInterface, setBadge) == 8 + 21 * sizeof(void *), "original desktop prefix is unchanged");
+_Static_assert(offsetof(TKPDesktopHandler, dockMenuWillOpen) == offsetof(TKPDesktopHandler, sleepChanged) + sizeof(void *), "original desktop handler prefix is unchanged");
+_Static_assert(sizeof(TKPAttentionKind) == 4, "attention kinds are 32 bits");
+_Static_assert(kTKPMenuDock == UINT32_MAX && kTKPDesktopDockVersion > kTKPDesktopVersion, "the dock menu number is the largest");
 BEGINS_WITH_SIZE(TKPNotification);
 BEGINS_WITH_SIZE(TKPMenuItem);
 BEGINS_WITH_SIZE(TKPPermissionsInterface);
