@@ -254,7 +254,7 @@ private let desktopTable: UnsafePointer<TKPDesktopInterface> = {
     let table = UnsafeMutablePointer<TKPDesktopInterface>.allocate(capacity: 1)
     var value = TKPDesktopInterface()
     value.size = UInt32(MemoryLayout<TKPDesktopInterface>.size)
-    value.version = UInt32(kTKPDesktopDockVersion)
+    value.version = UInt32(kTKPDesktopVersion)
     value.start = { startDesktop($0) }
     value.stop = { desktopLoop.clear(); desktopHandler = TKPDesktopHandler() }
     value.colorScheme = { colorScheme() }
