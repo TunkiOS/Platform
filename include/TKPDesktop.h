@@ -8,12 +8,12 @@
  * Handler callbacks run inside `pumpEvents`. A platform may leave a member
  * null when it lacks that service.
  *
- * Version 2 adds the application's dock tile: the icon that stands for the
- * running application in a dock, taskbar or launcher. Its badge, attention
- * requests and picture are members at the end of the table, its menu is the
- * one `setMenu` sets with `kTKPMenuDock`, and the handler gains
- * `dockMenuWillOpen` and `reopenRequested`. A platform that has no dock, or
- * no way to change one, leaves these members null.
+ * The application's dock tile is the icon that stands for the running
+ * application in a dock, taskbar or launcher. Its badge, attention requests
+ * and picture are the table's last members, its menu is the one `setMenu`
+ * sets with `kTKPMenuDock`, and the handler reports `dockMenuWillOpen` and
+ * `reopenRequested`. A platform that has no dock, or no way to change one,
+ * leaves these members null.
  */
 #ifndef TKP_DESKTOP_H
 #define TKP_DESKTOP_H
@@ -26,8 +26,6 @@ extern "C" {
 
 #define kTKPDesktopExtension "org.tunki.desktop"
 #define kTKPDesktopVersion 1
-/** The version whose table and handler end with the dock tile's members. */
-#define kTKPDesktopDockVersion 2
 
 /** The menu number of the application's dock tile menu, for `setMenu`; status items cannot use it. */
 #define kTKPMenuDock 0xFFFFFFFFu
@@ -109,7 +107,7 @@ typedef struct TKPDesktopHandler {
     /** The system is about to sleep (`true`) or has woken (`false`). */
     void (*sleepChanged)(void *context, bool sleeping);
 
-    /* Version 2 (kTKPDesktopDockVersion). */
+    /* The dock tile. */
     /**
      * The dock tile's menu is about to be shown. The application may call
      * `setMenu(kTKPMenuDock, ...)` from here to bring it up to date; a
@@ -175,7 +173,7 @@ typedef struct TKPDesktopInterface {
     TKPStatus (*setNowPlaying)(const char *title, const char *artist, double duration, double position, bool playing);
     void (*clearNowPlaying)(void);
 
-    /* Version 2 (kTKPDesktopDockVersion): the application's dock tile. */
+    /* The application's dock tile. */
     /**
      * A short label on the dock tile, such as "3" or "!"; null or an empty
      * string removes it. A platform that can only show a count shows a label
