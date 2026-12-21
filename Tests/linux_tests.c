@@ -63,6 +63,16 @@ int main(int argc, char **argv) {
         size_t interfaceCount = wifi->interfaceNames(&interfaces);
         for (size_t i = 0; i < interfaceCount; i++) table->free(interfaces[i]);
         table->free(interfaces);
+        if (strcmp(argv[2], "linux") == 0) {
+            /* An older caller sees the version 1 part; a newer one gets the launcher entry's members. */
+            CHECK(desktop->version == kTKPDesktopVersion && desktop->size == offsetof(TKPDesktopInterface, setBadge));
+            const TKPDesktopInterface *dock = table->extension(kTKPDesktopExtension, kTKPDesktopDockVersion);
+            CHECK(dock && dock->version == kTKPDesktopDockVersion && dock->size == sizeof *dock);
+            CHECK(dock->setBadge && dock->requestAttention && dock->cancelAttention && dock->setMenu && !dock->setDockPicture);
+            CHECK(dock->setMenu(1, NULL, 0) == kTKPStatusUnsupported);
+            uint64_t token = 5;
+            CHECK(dock->requestAttention((TKPAttentionKind)9, &token) == kTKPStatusInvalid && token == 5);
+        }
         if (desktop->colorScheme) CHECK(desktop->colorScheme() <= kTKPColorSchemeDark);
         CHECK(desktop->batteryLevel() <= 1);
     } else {
