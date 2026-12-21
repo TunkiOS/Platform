@@ -64,7 +64,7 @@ each its own table and header, and null when it has none:
 | `org.tunki.network` | `TKPNetwork.h` | A TCP listener and non-blocking streams on the event loop, and advertising a service on the local network |
 | `org.tunki.wifi` | `TKPWiFi.h` | Interfaces, power, scanning, joining and the current network; what Core WLAN is built on |
 | `org.tunki.windowing` | `TKPWindowing.h` | Window states, size limits, parents and popups, icons, cursors, pointer lock, typed clipboard data and drops |
-| `org.tunki.desktop` | `TKPDesktop.h` | Notifications, appearance, power and idle, file and link dialogs, menus and status items, media keys and now playing |
+| `org.tunki.desktop` | `TKPDesktop.h` | Notifications, appearance, power and idle, file and link dialogs, menus and status items, media keys and now playing; the application's dock tile |
 | `org.tunki.secrets` | `TKPSecrets.h` | Small values the system keeps encrypted |
 | `org.tunki.location` | `TKPLocation.h` | The device's position and the permission for it |
 | `org.tunki.accessibility` | `TKPAccessibility.h` | An element tree for assistive technology, with its actions |
@@ -153,7 +153,7 @@ The output is `libTunkiPlatformLinux.so`. The existing `CPlatform` or
 |---|---|
 | `LinuxCore` | POSIX loop, timers, descriptor watches, storage, logging, ALSA MIDI when available and headless windows |
 | `SDL` | Shared SDL3 native windows, display links and pixel presentation, keyboard, mouse, touch and IME events, clipboard text, sound streams and gamepads |
-| `DBus` | LinuxCore plus PureSwift DBus (as in Perry), querying NetworkManager Wi-Fi state and power, BlueZ Bluetooth LE, desktop portal appearance and UPower battery status |
+| `DBus` | LinuxCore plus PureSwift DBus (as in Perry), querying NetworkManager Wi-Fi state and power, BlueZ Bluetooth LE, desktop portal appearance, UPower battery status and the launcher entry of the dock tile |
 | `Linux` | LinuxCore, SDL and DBus |
 
 All are opt-in. The SDL and DBus traits can be built independently. For Linux with SDL
@@ -161,7 +161,29 @@ and without DBus, use `--traits LinuxCore,SDL`. Without LinuxCore the Linux
 library returns no interface. The POSIX product and Swift consumer work
 without linking SDL3 or DBus.
 The desktop and Wi-Fi tables currently expose subsets of their services.
-Their other function pointers are null. The SDL window surface is an
+Their other function pointers are null.
+
+The Linux desktop table carries the dock tile. Its badge and
+attention requests go out as `Update` signals of Unity's
+`com.canonical.Unity.LauncherEntry` on the session bus, which docks and
+launchers such as Ubuntu's dock and Dash to Dock follow. The entry names the application as
+`application://<id>.desktop`, where `<id>` is the name given to the windowing
+extension's `setApplicationId`, or the process name before one is given, so
+it should match the application's desktop file. The entry carries a count, so
+only a badge that is a whole number is shown; any other label removes the
+count and returns unsupported. Attention sets the entry's urgent flag: a
+critical request lasts until it is cancelled, because the service cannot see
+the application becoming active, and an informational one ends after two
+seconds. The dock menu (`setMenu` with `kTKPMenuDock`) is exported on the
+same connection as a `com.canonical.dbusmenu` object, named by the entry's
+`quicklist`; a launcher's `AboutToShow` runs `dockMenuWillOpen` on the loop
+before it answers, and a chosen item comes back through `menuItemChosen`.
+Menus other than the dock's return unsupported. The launcher entry has no
+field for a picture and no way to report a click on the icon, so
+`setDockPicture` is null and `reopenRequested` is never called; a launcher
+starts or activates the application through its desktop file instead.
+`Scripts/test-dock-tile.sh` checks the signals and the menu against a
+launcher on a private session bus. The SDL window surface is an
 `SDL_Window *` (`kTKPSurfaceSDL`), which a renderer can use directly. Native
 video is pumped on the PAL thread, with an 8 ms maximum polling interval
 while SDL is active. On Wayland, window positioning and activation are
@@ -406,7 +428,9 @@ discovery through the `org.puredarwin.bluetoothd` service and its line-based
 command interface.
 
 Desktop notifications, the remaining desktop services, location, accessibility
-and MIDI on Darwin still require providers. Services missing from the SDK or
+and MIDI on Darwin still require providers. The Darwin desktop table leaves the
+dock tile's members null: on a Mac the dock tile is
+AppKit's, which this provider does not link. Services missing from the SDK or
 system daemon can be left disabled. On macOS, `Scripts/test-darwin.sh` checks
 trait gating, the loader, timers, headless surfaces and service validation.
 An emulated IO80211Family interface exercises Wi-Fi wire records, WPA2 key

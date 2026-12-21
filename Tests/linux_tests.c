@@ -63,6 +63,14 @@ int main(int argc, char **argv) {
         size_t interfaceCount = wifi->interfaceNames(&interfaces);
         for (size_t i = 0; i < interfaceCount; i++) table->free(interfaces[i]);
         table->free(interfaces);
+        if (strcmp(argv[2], "linux") == 0) {
+            /* The launcher entry provides the dock tile, apart from its picture. */
+            CHECK(desktop->version == kTKPDesktopVersion && desktop->size == sizeof *desktop);
+            CHECK(desktop->setBadge && desktop->requestAttention && desktop->cancelAttention && desktop->setMenu && !desktop->setDockPicture);
+            CHECK(desktop->setMenu(1, NULL, 0) == kTKPStatusUnsupported);
+            uint64_t token = 5;
+            CHECK(desktop->requestAttention((TKPAttentionKind)9, &token) == kTKPStatusInvalid && token == 5);
+        }
         if (desktop->colorScheme) CHECK(desktop->colorScheme() <= kTKPColorSchemeDark);
         CHECK(desktop->batteryLevel() <= 1);
     } else {

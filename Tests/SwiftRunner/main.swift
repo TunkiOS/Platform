@@ -274,6 +274,72 @@ do {
     check(false, "bluetooth objects work: \(error)")
 }
 
+// The dock tile, over a desktop table that records what it is given.
+var dockLog: [String] = []
+var dockHandler = TKPDesktopHandler()
+func dockItems(_ items: UnsafePointer<TKPMenuItem>?, _ count: Int) -> String {
+    (0..<count).map { index -> String in
+        let item = items![index]
+        if item.separator { return "-" }
+        let title = String(cString: item.title!) + (item.checked ? "*" : "") + (item.enabled ? "" : "~") + ":\(item.tag)"
+        return item.childCount == 0 ? title : title + "[" + dockItems(item.children, item.childCount) + "]"
+    }.joined(separator: ",")
+}
+var dockDesktop = TKPDesktopInterface()
+dockDesktop.size = UInt32(MemoryLayout<TKPDesktopInterface>.size)
+dockDesktop.version = UInt32(kTKPDesktopVersion)
+dockDesktop.start = { handler in dockHandler = handler!.pointee; dockLog.append("start \(handler!.pointee.size)"); return .success }
+dockDesktop.stop = { dockLog.append("stop") }
+dockDesktop.setBadge = { label in dockLog.append("badge \(label.map { String(cString: $0) } ?? "nil")"); return label.map { String(cString: $0) } == "!" ? .unsupported : .success }
+dockDesktop.requestAttention = { kind, token in token!.pointee = kind == .critical ? 7 : 8; dockLog.append("attention \(kind.rawValue)"); return .success }
+dockDesktop.cancelAttention = { token in dockLog.append("cancel \(token)") }
+dockDesktop.setMenu = { menu, items, count in dockLog.append("menu \(menu == kTKPMenuDock) " + dockItems(items, count)); return .success }
+do {
+    do { _ = try platform.dockTile { _ in }; check(false, "a platform without a dock tile throws") } catch let error as PlatformError { check(error.status == .unsupported, "no dock tile is unsupported") }
+    var bare = dockDesktop
+    bare.setBadge = nil
+    bare.requestAttention = nil
+    check(withUnsafePointer(to: &bare) { (try? PlatformDockTile(table: $0, events: { _ in })) == nil }, "a desktop table without dock tile members has no dock tile")
+    var tileEvents: [DockTileEvent] = []
+    try withUnsafePointer(to: &dockDesktop) { table in
+        var tile: PlatformDockTile? = try PlatformDockTile(table: table, events: { tileEvents.append($0) })
+        check(dockLog == ["start \(MemoryLayout<TKPDesktopHandler>.size)"], "the tile starts the table with a full handler: \(dockLog)")
+        try tile!.setBadge("3")
+        try tile!.setBadge(nil)
+        do { try tile!.setBadge("!"); check(false, "an unsupported badge throws") } catch let error as PlatformError { check(error.status == .unsupported, "a count-only platform refuses a text badge") }
+        let critical = try tile!.requestAttention(.critical), informational = try tile!.requestAttention(.informational)
+        check(critical == 7 && informational == 8, "attention requests return their tokens")
+        tile!.cancelAttention(7)
+        try tile!.setMenu([PlatformMenuItem(tag: 1, title: "New Window"), .separator,
+                           PlatformMenuItem(tag: 2, title: "Speed", children: [PlatformMenuItem(tag: 3, title: "Fast", checked: true),
+                                                                                PlatformMenuItem(tag: 4, title: "Slow", enabled: false)])])
+        try tile!.setMenu([])
+        check(dockLog.dropFirst() == ["badge 3", "badge nil", "badge !", "attention 1", "attention 0", "cancel 7",
+                                      "menu true New Window:1,-,Speed:2[Fast*:3,Slow~:4]", "menu true "], "calls reach the table: \(dockLog)")
+        do { try tile!.setPicture(bgra: [0, 0, 0, 255], width: 1, height: 1); check(false, "a missing picture member throws") } catch let error as PlatformError { check(error.status == .unsupported, "a null member is unsupported") }
+        dockHandler.menuItemChosen?(dockHandler.context, kTKPMenuDock, 3)
+        dockHandler.menuItemChosen?(dockHandler.context, 1, 9)
+        dockHandler.dockMenuWillOpen?(dockHandler.context)
+        dockHandler.reopenRequested?(dockHandler.context)
+        check(tileEvents == [.menuItemChosen(tag: 3), .menuWillOpen, .reopenRequested], "the handler reports the tile's events only: \(tileEvents)")
+        tile = nil
+        check(dockLog.last == "stop", "releasing the tile stops the table")
+    }
+    final class Headless: Platform {
+        var name: String { "headless" }
+        var monotonicTime: Double { 0 }
+        func pumpEvents(timeout: Double) -> Int { 0 }
+        func wake() {}
+        func schedule(after interval: Double, repeats: Bool, _ body: @escaping () -> Void) throws(PlatformError) -> AnyObject { throw PlatformError(.unsupported) }
+        func clipboardText() throws(PlatformError) -> String? { nil }
+        func setClipboardText(_ text: String) throws(PlatformError) {}
+    }
+    let double: any Platform = Headless()
+    do { _ = try double.dockTile { _ in }; check(false, "a double without a dock tile throws") } catch let error as PlatformError { check(error.status == .unsupported, "a double has no dock tile unless it provides one") }
+} catch {
+    check(false, "the dock tile works: \(error)")
+}
+
 // The overlay on the C types.
 let rect = CGRect(x: 1.5, y: 2.5, width: 30, height: 40)
 check(TKPRect(rect).cgRect == rect, "rectangles round-trip")

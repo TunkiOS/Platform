@@ -2,6 +2,7 @@
  * library under test and run it. */
 #include "TKP.h"
 #include "TKPBluetooth.h"
+#include "TKPDesktop.h"
 #include "TKPDisplay.h"
 #include "TKPLog.h"
 #include "TKPNetwork.h"
@@ -262,6 +263,9 @@ int main(void) {
     CHECK(!wifi || wifi->version == kTKPWiFiVersion);
     const TKPMIDIInterface *midi = platform->extension(kTKPMIDIExtension, kTKPMIDIVersion);
     CHECK(!midi || midi->version == kTKPMIDIVersion);
+    /* A desktop table, when present, names its version and is as large as the dock tile's members. */
+    const TKPDesktopInterface *desktop = platform->extension(kTKPDesktopExtension, kTKPDesktopVersion);
+    CHECK(!desktop || (desktop->version == kTKPDesktopVersion && desktop->size >= offsetof(TKPDesktopInterface, setDockPicture) + sizeof desktop->setDockPicture));
     if (display) {
         TKPDisplayLinkRef link = NULL;
         CHECK(display->linkCreate(0, on_frame, NULL, &link) == kTKPStatusSuccess && link);

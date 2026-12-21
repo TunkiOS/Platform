@@ -36,6 +36,9 @@ __attribute__((visibility("default")))
 void TKPLinuxSetExtensions(const TKPLinuxExtensions *extensions);
 __attribute__((visibility("default")))
 void TKPChromeOSSetExtensions(const TKPLinuxExtensions *extensions);
+/* The name the application gave the windowing extension's
+ * `setApplicationId`, or null before it gave one; the caller frees it. */
+char *TKPLinuxCopyApplicationId(void);
 void TKPLinuxSetFileExtensions(const TKPFilesInterface *files, const TKPMediaLibraryInterface *media,
                                const TKPDesktopInterface *desktop, void (*shutdown)(void));
 void TKPChromeOSSetFileExtensions(const TKPFilesInterface *files, const TKPMediaLibraryInterface *media,

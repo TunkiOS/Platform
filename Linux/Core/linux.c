@@ -1,11 +1,48 @@
 /* Linux-derived PALs add system services to the shared POSIX/SDL provider. */
 #include "TKPLinuxCore.h"
 #include "TKPBackend.h"
+#include "TKPWindowing.h"
 #include <pthread.h>
+#include <stdlib.h>
 #include <string.h>
 
 static TKPLinuxExtensions linux_services, chromeos_services;
 static const TKPInterface *backend;
+
+/* The windowing table passes through from the backend, except that the
+ * name the application groups its windows under is kept for the desktop
+ * services, which name the application's launcher entry by it. */
+static const TKPWindowingInterface *backend_windowing;
+static TKPWindowingInterface windowing;
+static pthread_mutex_t application_lock = PTHREAD_MUTEX_INITIALIZER;
+static char *application_id;
+
+static void set_application_id(const char *identifier) {
+    char *copy = identifier && *identifier ? strdup(identifier) : NULL;
+    pthread_mutex_lock(&application_lock);
+    free(application_id);
+    application_id = copy;
+    pthread_mutex_unlock(&application_lock);
+    if (backend_windowing->setApplicationId) backend_windowing->setApplicationId(identifier);
+}
+
+char *TKPLinuxCopyApplicationId(void) {
+    pthread_mutex_lock(&application_lock);
+    char *copy = application_id ? strdup(application_id) : NULL;
+    pthread_mutex_unlock(&application_lock);
+    return copy;
+}
+
+static const void *windowing_extension(uint32_t version) {
+    const TKPWindowingInterface *table = backend->extension(kTKPWindowingExtension, version);
+    if (!table) return NULL;
+    if (table != backend_windowing) {
+        backend_windowing = table;
+        windowing = *table;
+        windowing.setApplicationId = set_application_id;
+    }
+    return &windowing;
+}
 
 void TKPLinuxSetDBusExtensions(const TKPDesktopInterface *desktop, const TKPWiFiInterface *wifi) {
     linux_services.desktop = desktop;
@@ -49,6 +86,7 @@ static const void *service_extension(const TKPLinuxExtensions *services, const c
     if (services->mediaLibrary && strcmp(name, kTKPMediaLibraryExtension) == 0) return services->mediaLibrary;
     if (services->location && strcmp(name, kTKPLocationExtension) == 0) return services->location;
     if (services->permissions && strcmp(name, kTKPPermissionsExtension) == 0) return services->permissions;
+    if (strcmp(name, kTKPWindowingExtension) == 0) return windowing_extension(version);
     return backend->extension(name, version);
 }
 
