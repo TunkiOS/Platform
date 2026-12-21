@@ -12,7 +12,7 @@ private let portal = FilePortal()
 
 private let filesInstalled: Void = {
     guard let core = TKPLinuxGetInterface(UInt32(kTKPVersion)) else { return }
-    let base = core.pointee.extension(kTKPDesktopExtension, UInt32(kTKPDesktopVersion))?.assumingMemoryBound(to: TKPDesktopInterface.self)
+    let base = core.pointee.extension(kTKPDesktopExtension, UInt32(kTKPDesktopDockVersion))?.assumingMemoryBound(to: TKPDesktopInterface.self)
     #if DBus
     SharedFileCatalog.configure(core: core, picker: portal.pick)
     let desktop = SharedFileCatalog.desktop(base, openURL: portal.openURL)
