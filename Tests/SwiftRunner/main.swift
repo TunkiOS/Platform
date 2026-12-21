@@ -287,7 +287,7 @@ func dockItems(_ items: UnsafePointer<TKPMenuItem>?, _ count: Int) -> String {
 }
 var dockDesktop = TKPDesktopInterface()
 dockDesktop.size = UInt32(MemoryLayout<TKPDesktopInterface>.size)
-dockDesktop.version = UInt32(kTKPDesktopDockVersion)
+dockDesktop.version = UInt32(kTKPDesktopVersion)
 dockDesktop.start = { handler in dockHandler = handler!.pointee; dockLog.append("start \(handler!.pointee.size)"); return .success }
 dockDesktop.stop = { dockLog.append("stop") }
 dockDesktop.setBadge = { label in dockLog.append("badge \(label.map { String(cString: $0) } ?? "nil")"); return label.map { String(cString: $0) } == "!" ? .unsupported : .success }
@@ -296,9 +296,10 @@ dockDesktop.cancelAttention = { token in dockLog.append("cancel \(token)") }
 dockDesktop.setMenu = { menu, items, count in dockLog.append("menu \(menu == kTKPMenuDock) " + dockItems(items, count)); return .success }
 do {
     do { _ = try platform.dockTile { _ in }; check(false, "a platform without a dock tile throws") } catch let error as PlatformError { check(error.status == .unsupported, "no dock tile is unsupported") }
-    var older = dockDesktop
-    older.version = UInt32(kTKPDesktopVersion)
-    check(withUnsafePointer(to: &older) { (try? PlatformDockTile(table: $0, events: { _ in })) == nil }, "a version 1 desktop table has no dock tile")
+    var bare = dockDesktop
+    bare.setBadge = nil
+    bare.requestAttention = nil
+    check(withUnsafePointer(to: &bare) { (try? PlatformDockTile(table: $0, events: { _ in })) == nil }, "a desktop table without dock tile members has no dock tile")
     var tileEvents: [DockTileEvent] = []
     try withUnsafePointer(to: &dockDesktop) { table in
         var tile: PlatformDockTile? = try PlatformDockTile(table: table, events: { tileEvents.append($0) })
