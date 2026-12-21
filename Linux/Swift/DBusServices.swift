@@ -194,16 +194,88 @@ private func currentNetwork(_ interface: UnsafePointer<CChar>?, _ network: Unsaf
     return true
 }
 
+// The handler is read and written only on the loop's thread.
+private var desktopHandler = TKPDesktopHandler()
+private let desktopLoop = PALLoop(TKPLinuxGetInterface(UInt32(kTKPVersion))!)
+
+private func applicationID() -> String {
+    if let copy = TKPLinuxCopyApplicationId() {
+        defer { free(copy) }
+        return String(cString: copy)
+    }
+    return ProcessInfo.processInfo.processName
+}
+
+private let launcher = LauncherEntry(applicationID: { applicationID() }, chosen: { tag in
+    desktopLoop.post { desktopHandler.menuItemChosen?(desktopHandler.context, kTKPMenuDock, tag) }
+}, willOpen: {
+    _ = await desktopLoop.response { desktopHandler.dockMenuWillOpen?(desktopHandler.context) }
+})
+
+private func startDesktop(_ handler: UnsafePointer<TKPDesktopHandler>?) -> TKPStatus {
+    guard let handler, handler.pointee.size >= UInt32(MemoryLayout<UInt32>.size) else { return .invalid }
+    var copy = TKPDesktopHandler()
+    withUnsafeMutableBytes(of: &copy) { buffer in
+        buffer.baseAddress!.copyMemory(from: UnsafeRawPointer(handler), byteCount: min(buffer.count, Int(handler.pointee.size)))
+    }
+    desktopHandler = copy
+    return .success
+}
+
+/// The launcher shows counts only: a label that is a whole number becomes the count.
+private func setBadge(_ label: UnsafePointer<CChar>?) -> TKPStatus {
+    guard let label, label.pointee != 0 else { launcher.setCount(nil); return .success }
+    let text = String(cString: label)
+    guard text.utf8.allSatisfy({ $0 >= UInt8(ascii: "0") && $0 <= UInt8(ascii: "9") }), let count = Int64(text) else {
+        launcher.setCount(nil)
+        return .unsupported
+    }
+    launcher.setCount(count)
+    return .success
+}
+
+private func dockEntries(_ items: UnsafePointer<TKPMenuItem>?, _ count: Int, depth: Int) -> [DockMenuEntry]? {
+    guard count >= 0, count <= 1024, depth < 16 else { return nil }
+    guard count > 0 else { return [] }
+    guard let items else { return nil }
+    var entries: [DockMenuEntry] = []
+    for index in 0..<count {
+        let item = items[index]
+        guard Int(item.size) >= MemoryLayout<TKPMenuItem>.size,
+              let children = dockEntries(item.children, item.childCount, depth: depth + 1) else { return nil }
+        entries.append(DockMenuEntry(tag: item.tag, title: item.title.map { String(cString: $0) } ?? "", enabled: item.enabled,
+                                     checked: item.checked, separator: item.separator, children: children))
+    }
+    return entries
+}
+
 // The C tables have process lifetime and contain C-callable Swift functions.
 private let desktopTable: UnsafePointer<TKPDesktopInterface> = {
     let table = UnsafeMutablePointer<TKPDesktopInterface>.allocate(capacity: 1)
     var value = TKPDesktopInterface()
     value.size = UInt32(MemoryLayout<TKPDesktopInterface>.size)
-    value.version = UInt32(kTKPDesktopVersion)
+    value.version = UInt32(kTKPDesktopDockVersion)
+    value.start = { startDesktop($0) }
+    value.stop = { desktopLoop.clear(); desktopHandler = TKPDesktopHandler() }
     value.colorScheme = { colorScheme() }
     value.prefersHighContrast = { highContrast() }
     value.onBattery = { onBattery() }
     value.batteryLevel = { batteryLevel() }
+    // Of the menus, only the dock tile's has a service: com.canonical.dbusmenu, named by the launcher entry.
+    value.setMenu = { menu, items, count in
+        guard menu == kTKPMenuDock else { return .unsupported }
+        guard let entries = dockEntries(items, count, depth: 0) else { return .invalid }
+        launcher.setMenu(entries)
+        return .success
+    }
+    value.setBadge = { setBadge($0) }
+    value.requestAttention = { kind, token in
+        guard let token, kind == .informational || kind == .critical else { return .invalid }
+        token.pointee = launcher.requestAttention(critical: kind == .critical)
+        return .success
+    }
+    value.cancelAttention = { launcher.cancelAttention($0) }
+    // The launcher entry has no field for a picture, so setDockPicture stays null.
     table.initialize(to: value)
     return UnsafePointer(table)
 }()
@@ -227,7 +299,7 @@ private let installed: Void = {
     extensions.desktop = desktopTable
     extensions.wifi = wifiTable
     extensions.bluetooth = installBluetooth(TKPLinuxGetInterface(UInt32(kTKPVersion))!, preferFloss: false)
-    extensions.shutdown = { shutdownBluetooth() }
+    extensions.shutdown = { shutdownBluetooth(); launcher.shutdown() }
     TKPLinuxSetExtensions(&extensions)
 }()
 func installDBusExtensions() { _ = installed }
