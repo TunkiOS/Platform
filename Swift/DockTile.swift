@@ -65,10 +65,11 @@ public final class PlatformDockTile {
     fileprivate let table: UnsafePointer<TKPDesktopInterface>
     fileprivate let events: (DockTileEvent) -> Void
 
-    /// Wraps a desktop table of version 2 or later and starts it with a handler that reports to `events`, inside `pumpEvents`.
+    /// Wraps a desktop table and starts it with a handler that reports to `events`, inside `pumpEvents`. Throws `.unsupported` for a table with none of the dock tile's members.
     public init(table: UnsafePointer<TKPDesktopInterface>, events: @escaping (DockTileEvent) -> Void) throws(PlatformError) {
-        guard table.pointee.version >= UInt32(kTKPDesktopDockVersion),
-              Int(table.pointee.size) >= MemoryLayout<TKPDesktopInterface>.size else { throw PlatformError(.unsupported) }
+        let desktop = table.pointee
+        guard Int(desktop.size) >= MemoryLayout<TKPDesktopInterface>.size,
+              desktop.setBadge != nil || desktop.requestAttention != nil || desktop.setDockPicture != nil else { throw PlatformError(.unsupported) }
         self.table = table
         self.events = events
         guard let start = table.pointee.start else { return }
@@ -164,9 +165,9 @@ extension Platform {
 }
 
 extension CPlatform {
-    /// The application's dock tile, from the desktop extension of version 2 or later; throws `.unsupported` if the platform has none.
+    /// The application's dock tile, from the desktop extension; throws `.unsupported` if the platform has none.
     public func dockTile(_ events: @escaping (DockTileEvent) -> Void) throws(PlatformError) -> PlatformDockTile {
-        let desktop = try requireTable(kTKPDesktopExtension, kTKPDesktopDockVersion, as: TKPDesktopInterface.self)
+        let desktop = try requireTable(kTKPDesktopExtension, kTKPDesktopVersion, as: TKPDesktopInterface.self)
         return try PlatformDockTile(table: desktop, events: events)
     }
 }
