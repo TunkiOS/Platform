@@ -96,7 +96,7 @@ public final class PALHost {
                     if (data.optBoolean("wifi")) AndroidWiFi.initialize();
                     return result(SUCCESS, "storage", storage.getAbsolutePath()).toString();
                 case "shutdown":
-                    AndroidWiFi.shutdown(); AndroidBluetooth.shutdown(); AndroidBluetoothClassic.shutdown(); DeviceServices.shutdown(); AndroidFileMedia.shutdown(); events.clear(); return result(SUCCESS).toString();
+                    AndroidWiFi.shutdown(); AndroidBluetooth.shutdown(); AndroidBluetoothClassic.shutdown(); AndroidGATTServer.shutdown(); AndroidLEChannels.shutdown(); SocketStream.shutdown(); DeviceServices.shutdown(); AndroidFileMedia.shutdown(); events.clear(); return result(SUCCESS).toString();
                 case "permissionStatus": return result(SUCCESS, "state", permissionStatus(data.getInt("permission"))).toString();
                 case "permissionRequest":
                     int permission = data.getInt("permission");
@@ -106,6 +106,9 @@ public final class PALHost {
                 default:
                     if (op.startsWith("wifi.")) return AndroidWiFi.command(op, data).toString();
                     if (op.startsWith("bt.")) return AndroidBluetooth.command(op, data).toString();
+                    if (op.startsWith("gatt.")) return AndroidGATTClient.command(op, data).toString();
+                    if (op.startsWith("gatts.")) return AndroidGATTServer.command(op, data).toString();
+                    if (op.startsWith("lec.")) return AndroidLEChannels.command(op, data).toString();
                     if (op.startsWith("btc.")) return AndroidBluetoothClassic.command(op, data).toString();
                     if (op.startsWith("files.") || op.startsWith("library.")) return AndroidFileMedia.command(op, data).toString();
                     return DeviceServices.command(op, data).toString();
