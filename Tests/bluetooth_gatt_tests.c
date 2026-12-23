@@ -1,4 +1,4 @@
-/* GATT by attribute instances over the D-Bus services of chromeos_mock.py. No radio is used, and LE channels, which are the kernel's, can only fail here. */
+/* GATT by attribute instances over the D-Bus services of chromeos_mock.py. No radio is used. With BlueZ, LE channels are the kernel's, and can only fail here. */
 #include "TKPLoader.h"
 #include "TKPBluetooth.h"
 #include <stdio.h>
@@ -11,7 +11,7 @@ static const TKPInterface *core;
 static const char *address = "11:22:33:44:55:77", *central = "11:22:33:44:55:66";
 static const char *service = "00001234-0000-1000-8000-00805f9b34fb", *battery = "0000180f-0000-1000-8000-00805f9b34fb";
 static const char *characteristic = "00002a37-0000-1000-8000-00805f9b34fb", *description = "00002901-0000-1000-8000-00805f9b34fb";
-static bool pumping;
+static bool pumping, floss;
 
 static void event(void *context, const TKPEvent *event) { (void)context; (void)event; }
 static void wait_for(unsigned *counter, unsigned expected, int line) {
@@ -34,7 +34,11 @@ static int64_t last_code;
 
 static void connected(void *context, uint64_t request, const char *device, TKPStatus status) { (void)context; CHECK(pumping && request == 1 && strcmp(device, address) == 0 && status == kTKPStatusSuccess); connections++; }
 static void disconnected(void *context, const char *device, TKPStatus status) { (void)context; (void)status; CHECK(pumping && strcmp(device, address) == 0); disconnections++; }
-static void mtu_changed(void *context, const char *device, uint16_t mtu) { (void)context; CHECK(pumping && strcmp(device, central) == 0 && mtu == 100); mtus++; }
+static void mtu_changed(void *context, const char *device, uint16_t mtu) {
+    (void)context; CHECK(pumping);
+    if (floss && strcmp(device, address) == 0) { CHECK(mtu == 128); return; }
+    CHECK(strcmp(device, central) == 0 && mtu == 100); mtus++;
+}
 static void take(TKPGATTResult result) {
     CHECK((result.domain != NULL) == (result.code != 0) && (!result.domain || strcmp(result.domain, "att") == 0));
     last_status = result.status; last_code = result.code;
@@ -60,7 +64,7 @@ static void value_updated(void *context, uint64_t request, const char *device, T
 static void write_finished(void *context, uint64_t request, const char *device, TKPGATTAttributeID attribute, TKPGATTResult result) { (void)context; CHECK(pumping && request == 4 && strcmp(device, address) == 0 && attribute); take(result); writes++; }
 static void notifications_changed(void *context, uint64_t request, const char *device, TKPGATTAttributeID attribute, bool enabled, TKPGATTResult result) { (void)context; CHECK(pumping && request == 5 && strcmp(device, address) == 0 && attribute); (void)enabled; take(result); switches++; }
 static void invalidated(void *context, const char *device) { (void)context; CHECK(pumping && strcmp(device, address) == 0); invalidations++; }
-static void rssi_read(void *context, uint64_t request, const char *device, int32_t rssi, TKPGATTResult result) { (void)context; CHECK(pumping && request == 6 && strcmp(device, address) == 0 && rssi == 127); take(result); readings++; }
+static void rssi_read(void *context, uint64_t request, const char *device, int32_t rssi, TKPGATTResult result) { (void)context; CHECK(pumping && request == 6 && strcmp(device, address) == 0 && rssi == (floss ? -47 : 127)); take(result); readings++; }
 
 static void test_client(const TKPBluetoothInterface *bluetooth) {
     const TKPGATTClientInterface *gatt = bluetooth->gattClient;
@@ -105,7 +109,7 @@ static void test_client(const TKPBluetoothInterface *bluetooth) {
     WAIT(writes, 3);
     uint8_t value = 7;
     CHECK(gatt->write(4, address, writable, 3, &value, 1, true) == kTKPStatusSuccess); WAIT(writes, 4);
-    CHECK(last_status == kTKPStatusSuccess);
+    CHECK(last_status == (floss ? kTKPStatusUnsupported : kTKPStatusSuccess));
     value = 0xfe;
     CHECK(gatt->write(4, address, writable, 0, &value, 1, true) == kTKPStatusSuccess); WAIT(notifications, 1);
     CHECK(last_length == 2 && last_value[0] == 5 && last_value[1] == 6);
@@ -190,23 +194,57 @@ static void test_server(const TKPBluetoothInterface *bluetooth) {
 }
 
 /* Channels. */
-static unsigned listens, opened;
-static uint16_t number;
+static unsigned listens, opened, accepted;
+static uint16_t number, expected = 0x80;
 static void channel_published(void *context, uint64_t request, uint16_t psm, TKPStatus status) {
     (void)context; CHECK(pumping && request == 9 && (status == kTKPStatusSuccess ? psm >= 0x80 && psm <= 0xff : status == kTKPStatusUnavailable && psm == 0));
     number = psm; listens++;
 }
 static void channel_unpublished(void *context, uint64_t request, uint16_t psm, TKPStatus status) { (void)context; CHECK(pumping && request == 10 && psm == number && status == kTKPStatusSuccess); listens++; }
-static void channel_opened(void *context, uint64_t request, const char *device, uint16_t psm, int fd, TKPStatus status) { (void)context; CHECK(pumping && request == 11 && strcmp(device, central) == 0 && psm == 0x80 && fd == -1 && status == kTKPStatusUnavailable); opened++; }
+static void greeted(int fd) {
+    char text[8];
+    size_t length = 0;
+    ssize_t count;
+    CHECK(fd >= 0);
+    while (length < sizeof text && (count = read(fd, text + length, sizeof text - length)) > 0) length += (size_t)count;
+    CHECK(length == 3 && memcmp(text, "low", 3) == 0);
+    close(fd);
+}
+static void channel_opened(void *context, uint64_t request, const char *device, uint16_t psm, int fd, TKPStatus status) {
+    (void)context; CHECK(pumping);
+    if (request == 0) {
+        CHECK(floss && strcmp(device, address) == 0 && psm == 0x85 && status == kTKPStatusSuccess);
+        greeted(fd); accepted++;
+        return;
+    }
+    CHECK(request == 11 && psm == expected);
+    if (floss && strcmp(device, address) == 0 && psm == 0x80) { CHECK(status == kTKPStatusSuccess); greeted(fd); }
+    else CHECK(fd == -1 && status == kTKPStatusUnavailable);
+    opened++;
+}
 
-static void test_channels(const TKPL2CAPInterface *l2cap) {
+static void test_channels(const TKPBluetoothInterface *bluetooth) {
+    const TKPL2CAPInterface *l2cap = bluetooth->l2cap;
     TKPL2CAPHandler handler = { .size = sizeof handler, .published = channel_published, .unpublished = channel_unpublished, .opened = channel_opened };
     l2cap->setHandler(&handler);
     CHECK(l2cap->publish(9, false) == kTKPStatusSuccess); WAIT(listens, 1);
+    if (floss) { CHECK(number == 0x85); WAIT(accepted, 1); }
     if (number) { CHECK(l2cap->unpublish(10, number) == kTKPStatusSuccess); WAIT(listens, 2); }
     CHECK(l2cap->unpublish(10, 0x80) == kTKPStatusInvalid && l2cap->open(11, central, 0) == kTKPStatusInvalid);
     /* The device isn't connected. */
     CHECK(l2cap->open(11, central, 0x80) == kTKPStatusSuccess); WAIT(opened, 1);
+    if (floss) {
+        unsigned before = connections;
+        CHECK(bluetooth->connect(1, address) == kTKPStatusSuccess); WAIT(connections, before + 1);
+        CHECK(l2cap->open(11, address, 0x80) == kTKPStatusSuccess); WAIT(opened, 2);
+        expected = 0x81;
+        CHECK(l2cap->open(11, address, 0x81) == kTKPStatusSuccess); WAIT(opened, 3);
+        number = 0; listens = 0;
+        CHECK(l2cap->publish(9, true) == kTKPStatusSuccess); WAIT(listens, 1);
+        CHECK(number == 0);
+        before = disconnections;
+        bluetooth->disconnect(address); WAIT(disconnections, before + 1);
+    }
     l2cap->setHandler(NULL);
 }
 
@@ -218,15 +256,13 @@ int main(int argc, char **argv) {
     CHECK(core->initialize(&host) == kTKPStatusSuccess);
     const TKPBluetoothInterface *bluetooth = core->extension(kTKPBluetoothExtension, 1);
     CHECK(bluetooth && bluetooth->size == sizeof *bluetooth);
-    if (strcmp(argv[2], "floss") == 0) CHECK(!bluetooth->gattClient && !bluetooth->gattServer && !bluetooth->l2cap);
-    else {
-        CHECK(bluetooth->gattClient && bluetooth->gattServer && bluetooth->l2cap);
-        test_client(bluetooth);
-        test_server(bluetooth);
-        test_channels(bluetooth->l2cap);
-        bluetooth->gattClient->setHandler(NULL);
-        bluetooth->setHandler(NULL);
-    }
+    floss = strcmp(argv[2], "floss") == 0;
+    CHECK(bluetooth->gattClient && bluetooth->gattServer && bluetooth->l2cap);
+    test_client(bluetooth);
+    test_server(bluetooth);
+    test_channels(bluetooth);
+    bluetooth->gattClient->setHandler(NULL);
+    bluetooth->setHandler(NULL);
     core->shutdown();
     TKPLibraryClose(library);
     printf("Bluetooth GATT %s mock passed\n", argv[2]);
