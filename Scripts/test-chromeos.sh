@@ -14,6 +14,8 @@ ${CC:-cc} -Wall -Wextra -Werror -Iinclude Loader/tkp_loader.c Tests/chromeos_tes
     -o .build/chromeos-tests/services ${dl[@]+"${dl[@]}"}
 ${CC:-cc} -Wall -Wextra -Werror -Iinclude Loader/tkp_loader.c Tests/bluetooth_classic_tests.c \
     -o .build/chromeos-tests/classic ${dl[@]+"${dl[@]}"}
+${CC:-cc} -Wall -Wextra -Werror -Iinclude Loader/tkp_loader.c Tests/bluetooth_gatt_tests.c \
+    -o .build/chromeos-tests/gatt ${dl[@]+"${dl[@]}"}
 for stack in bluez floss; do
     bus=()
     while IFS= read -r line; do bus+=("$line"); done < <(dbus-daemon --session --fork --print-address=1 --print-pid=1)
@@ -29,7 +31,7 @@ for stack in bluez floss; do
         if ! kill -0 "$mock" 2>/dev/null; then cat "$log"; exit 1; fi
         sleep .05
     done
-    for test in services classic; do
+    for test in services gatt classic; do
         if ! SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy ".build/chromeos-tests/$test" "$bin/libTunkiPlatformChromeOS.$suffix" "$stack"; then
             cat "$log"
             exit 1
