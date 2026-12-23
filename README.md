@@ -59,7 +59,7 @@ each its own table and header, and null when it has none:
 | `org.tunki.metal` | `TKPMetal.h` | Device selection, resource and pipeline creation, command encoding, submission and completion |
 | `org.tunki.monitors` | `TKPMonitors.h` | Stable monitor identities, immutable topology snapshots, modes, and supported global configuration |
 | `org.tunki.scenes` | `TKPScenes.h` | Application scene lifecycle, interactive and presentation roles, and window membership |
-| `org.tunki.bluetooth` | `TKPBluetooth.h` | Scanning, connecting and GATT as a central, and advertising; what Core Bluetooth is built on. Its optional `classic` table is classic Bluetooth: the controller, devices, inquiry, pairing, service records, and RFCOMM and L2CAP channels; what IOBluetooth is built on |
+| `org.tunki.bluetooth` | `TKPBluetooth.h` | Scanning, connecting and GATT as a central, and advertising; what Core Bluetooth is built on. Its optional `gattClient`, `gattServer` and `l2cap` tables add attribute instances and LE channels. Its optional `classic` table is classic Bluetooth: the controller, devices, inquiry, pairing, service records, and RFCOMM and L2CAP channels; what IOBluetooth is built on |
 | `org.tunki.storage` | `TKPStorage.h` | Small persistent values by domain and key: pairing keys, settings |
 | `org.tunki.network` | `TKPNetwork.h` | A TCP listener and non-blocking streams on the event loop, and advertising a service on the local network |
 | `org.tunki.wifi` | `TKPWiFi.h` | Interfaces, power, scanning, joining and the current network; what Core WLAN is built on |
@@ -516,7 +516,7 @@ Swift SDK and produces `libTunkiPlatformAndroid.so`. Set `ANDROID_NDK_HOME`. The
 |---|---|
 | `AndroidCore` | Native Activity lifecycle, multiple windows and monitors, input, loop, storage, logging, permissions |
 | `AndroidWiFi` | Wi-Fi status, scans, system-approved and app-local joins |
-| `AndroidBluetooth` | BLE central and peripheral operations, GATT publication and advertising; classic inquiry, pairing, services and RFCOMM |
+| `AndroidBluetooth` | BLE central and peripheral operations, GATT publication and advertising, attribute instances and LE channels; classic inquiry, pairing, services and RFCOMM |
 | `AndroidMedia` | Native AAudio PCM streams, MediaCodec, MediaExtractor, MediaMuxer |
 | `AndroidServices` | Sensors, location, NSD and TCP, document URIs, encrypted secrets, notifications, appearance, power, accessibility and MIDI |
 | `AndroidFiles` | Native SAF pickers, persistable URI grants and document operations |
@@ -532,6 +532,25 @@ bars and tray icons, privileged system controls, and protected media are not
 available through this provider.
 NSD TXT records on Android versions before API 37 support UTF-8 text values;
 arbitrary binary values return unsupported.
+
+The Bluetooth table also has `gattClient`, `gattServer` and `l2cap`, which tell
+attributes of one UUID apart and answer centrals' requests later. These limits
+follow from Android's public API:
+
+- A device's value is read whole, and the part from the offset is given. A write
+  to a device begins at the value's start: another offset is unsupported.
+- Android reports errors of its own as numbers from 0x80, where a device's own
+  errors are too. The two can't be told apart.
+- `kTKPGATTAttributeAuthorized` has no counterpart, and changes nothing: the
+  program is asked about each request to an attribute without a fixed value.
+- `notificationFinished` means that Android sent the value, and it sends one at
+  a time.
+- A channel that the program opens is encrypted only if the device is paired.
+  Android would otherwise pair with it first.
+- A channel's bytes pass through a local socket pair, as for RFCOMM.
+
+With a `gattClient` handler set, a connection asks for the largest MTU, which
+Android leaves to the app.
 
 Classic Bluetooth uses Android's public API only, which leaves an app less than
 other platforms do. `TKPBluetoothClassicInterface` members that it has no way to
