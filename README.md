@@ -59,7 +59,7 @@ each its own table and header, and null when it has none:
 | `org.tunki.metal` | `TKPMetal.h` | Device selection, resource and pipeline creation, command encoding, submission and completion |
 | `org.tunki.monitors` | `TKPMonitors.h` | Stable monitor identities, immutable topology snapshots, modes, and supported global configuration |
 | `org.tunki.scenes` | `TKPScenes.h` | Application scene lifecycle, interactive and presentation roles, and window membership |
-| `org.tunki.bluetooth` | `TKPBluetooth.h` | Scanning, connecting and GATT as a central, and advertising; what Core Bluetooth is built on |
+| `org.tunki.bluetooth` | `TKPBluetooth.h` | Scanning, connecting and GATT as a central, and advertising; what Core Bluetooth is built on. Its optional `classic` table is classic Bluetooth: the controller, devices, inquiry, pairing, service records, and RFCOMM and L2CAP channels; what IOBluetooth is built on |
 | `org.tunki.storage` | `TKPStorage.h` | Small persistent values by domain and key: pairing keys, settings |
 | `org.tunki.network` | `TKPNetwork.h` | A TCP listener and non-blocking streams on the event loop, and advertising a service on the local network |
 | `org.tunki.wifi` | `TKPWiFi.h` | Interfaces, power, scanning, joining and the current network; what Core WLAN is built on |
@@ -88,7 +88,9 @@ the shape the system frameworks and portable contracts use, over the table's
 request numbers. The table carries UUIDs as text; the Swift side turns them
 into `BluetoothUUID` from the MIT-licensed `Bluetooth` package (the layer's one
 dependency of the Swift consumer layer, re-exported), shortened so that `"180D"` and its 128-bit form are
-equal. `Swift/Windowing.swift` and `Swift/Permissions.swift` wrap
+equal. `Swift/BluetoothClassic.swift` is the same for the `classic` table
+(`BluetoothClassic` and its delegate), with a completion for each request.
+`Swift/Windowing.swift` and `Swift/Permissions.swift` wrap
 those two extensions.
 
 ## Building
@@ -153,7 +155,7 @@ The output is `libTunkiPlatformLinux.so`. The existing `CPlatform` or
 |---|---|
 | `LinuxCore` | POSIX loop, timers, descriptor watches, storage, logging, ALSA MIDI when available and headless windows |
 | `SDL` | Shared SDL3 native windows, display links and pixel presentation, keyboard, mouse, touch and IME events, clipboard text, sound streams and gamepads |
-| `DBus` | LinuxCore plus PureSwift DBus (as in Perry), querying NetworkManager Wi-Fi state and power, BlueZ Bluetooth LE, desktop portal appearance, UPower battery status and the launcher entry of the dock tile |
+| `DBus` | LinuxCore plus PureSwift DBus (as in Perry), querying NetworkManager Wi-Fi state and power, BlueZ Bluetooth (LE and classic), desktop portal appearance, UPower battery status and the launcher entry of the dock tile |
 | `Linux` | LinuxCore, SDL and DBus |
 
 All are opt-in. The SDL and DBus traits can be built independently. For Linux with SDL
@@ -258,6 +260,7 @@ Both platform libraries can be built using `--traits Linux,ChromeOS`.
 | Audio, MIDI | SDL3 with ALSA/PipeWire/PulseAudio; ALSA sequencer if present | SDL3 via the CRAS ALSA PCM plugin or another image-provided CRAS-compatible audio route; ALSA MIDI when available |
 | Wi-Fi | NetworkManager where installed | Shill (`org.chromium.flimflam`), system bus |
 | Bluetooth LE | BlueZ (`org.bluez`) | Floss (`org.chromium.bluetooth`) or shared BlueZ, selected at runtime |
+| Classic Bluetooth | BlueZ and the kernel's Bluetooth sockets | Shared BlueZ; not with Floss yet |
 | Power and sleep | UPower, desktops may provide inhibit APIs | powerd (`org.chromium.PowerManager`) supply protobuf and suspend signals |
 | Desktop integration | Freedesktop desktop services | Use image-provided portal, notifications and screensaver services if available |
 | Secrets, location, permissions | Optional services | Application-isolated Secret Service, GeoClue2 with OS authorization, and PAL permission state |
@@ -287,6 +290,21 @@ characteristic UUIDs on a device; ambiguous operations fail. Long server reads
 support offsets, and prepared/offset writes return errors because the PAL
 has no transaction/offset contract. These are stack/ABI limitations to check
 as part of hardware validation.
+
+Classic Bluetooth uses BlueZ for the controller, devices, inquiry, pairing and
+published records, and the kernel's Bluetooth sockets for channels and for
+reading a device's records, which BlueZ doesn't give. It has a bus connection
+of its own, so its discovery filter doesn't replace that of an LE scan.
+
+- Only devices with a class of device are listed: BlueZ gives none for LE.
+- The pairing agent answers only for pairings that the program begins. One that
+  another device begins goes to the system's agent. Nothing is accepted
+  without an answer from the program.
+- BlueZ connects only to profiles it has. For another device, a service
+  discovery channel is held open for as long as the connection is wanted.
+- RFCOMM channel sizes are reported as 0, for unknown, and listening on an
+  L2CAP PSM below 0x1001 needs a privileged program.
+- With Floss, every call reports that classic Bluetooth is unavailable.
 
 ### Image integration
 
@@ -350,7 +368,9 @@ References for matching the supported release:
 
 `Scripts/test-chromeos.sh` uses a private D-Bus daemon and `python3-dbus-next`
 to exercise Shill, powerd, both Bluetooth transports, Secret Service and
-permission-gated GeoClue updates through the C ABI.
+permission-gated GeoClue updates through the C ABI. It also runs
+`tkp-bluetooth-tests`, for service records and discovery. Kernel Bluetooth
+sockets, and pairing with a real device, are not covered: they need a radio.
 The Docker test environment installs these dependencies. Real openFyde
 hardware is still needed to verify radio firmware, service versions, bus
 policies, SDL/Exo graphics and CRAS capture/playback.
