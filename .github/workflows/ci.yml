@@ -124,3 +124,47 @@ jobs:
         run: |
           swift build --swift-sdk swift-6.4.4-RELEASE_wasm-embedded --target CTKP
           swift build -c release --swift-sdk swift-6.4.4-RELEASE_wasm-embedded --target TunkiPlatform
+
+  # With swift.org's Swift SDK for Android. There is no device, so the smoke app is only packaged.
+  android:
+    runs-on: ubuntu-24.04
+    container:
+      image: swift:6.4.4
+      volumes:
+        - /usr/local/lib/android/sdk:/usr/local/lib/android/sdk
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: aarch64, abi: arm64-v8a }
+          - { arch: x86_64, abi: x86_64 }
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_NDK_HOME: /usr/local/lib/android/sdk/ndk/30.0.16248370
+      TKP_ANDROID_TRIPLE: ${{ matrix.arch }}-unknown-linux-android31
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Java and the Android packages
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl openjdk-21-jdk-headless unzip zip
+          echo "JAVA_HOME=$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")" >> "$GITHUB_ENV"
+          # The runner has these already, unless its image changes.
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'ndk;30.0.16248370' 'platforms;android-35' 'build-tools;36.0.0'
+      - name: Install the Swift SDK for Android
+        run: |
+          swift sdk install \
+            https://download.swift.org/swift-6.4.4-release/android-sdk/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE_android.artifactbundle.tar.gz \
+            --checksum 02cbb6152920de71709c135d21e4b6797ee136825f834ed68396246f4a20f770
+          swift sdk list
+      - name: Build the library
+        run: |
+          Scripts/build-android.sh
+          echo "TKP_ANDROID_LIBRARY=$(Scripts/build-android.sh --show-bin-path)/libTunkiPlatformAndroid.so" >> "$GITHUB_ENV"
+      - name: Run the Java tests and package the smoke app
+        env:
+          ANDROID_ABI: ${{ matrix.abi }}
+        run: |
+          resources=$(swift sdk configure --show-configuration swift-6.4.4-RELEASE_android "$TKP_ANDROID_TRIPLE" | sed -n 's/^swiftResourcesPath: //p')
+          test -f "$resources/android/libswiftCore.so"
+          SWIFT_ANDROID_RUNTIME="$resources/android" Scripts/test-android.sh

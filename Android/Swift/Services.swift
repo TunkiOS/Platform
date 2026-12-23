@@ -114,6 +114,7 @@ private func shutdownServices() {
     #endif
     #if AndroidBluetooth
     bluetoothHandler = TKPBluetoothHandler(); serverHandler = TKPBluetoothServerHandler()
+    resetGATT()
     resetClassicBluetooth()
     #endif
     #if AndroidServices
@@ -149,7 +150,7 @@ private func drainServices() -> Int {
             if dispatchWiFi(event) { continue }
             #endif
             #if AndroidBluetooth
-            if dispatchBluetooth(event) || dispatchClassicBluetooth(event) { continue }
+            if dispatchBluetooth(event) || dispatchGATT(event) || dispatchClassicBluetooth(event) { continue }
             #endif
             #if AndroidServices
             dispatchSystem(event)

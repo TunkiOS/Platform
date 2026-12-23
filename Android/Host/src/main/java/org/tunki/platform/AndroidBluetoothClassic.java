@@ -8,20 +8,12 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.os.Build;
-import android.os.ParcelFileDescriptor;
 import android.os.ParcelUuid;
 import android.os.Parcelable;
-import android.system.ErrnoException;
-import android.system.Os;
-import android.system.OsConstants;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
-import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -41,11 +33,8 @@ final class AndroidBluetoothClassic {
     /** The numbers that are listened on. They are this app's own, as Android chooses the real ones. */
     private static final Set<Integer> listening = new HashSet<>();
     private static final Map<Long, Server> servers = new HashMap<>();
-    private static final Set<Channel> channels = new HashSet<>();
     private static final Set<BluetoothSocket> opening = new HashSet<>();
-    /** The ends of channels that the native side hasn't taken yet. */
-    private static final Map<String, ParcelFileDescriptor> untaken = new HashMap<>();
-    private static long nextRecord = 1, nextChannel = 1;
+    private static long nextRecord = 1;
     private AndroidBluetoothClassic() {}
 
     /** A request that a broadcast answers. */
@@ -70,10 +59,7 @@ final class AndroidBluetoothClassic {
         switch (op) {
             case "btc.start": stop(); session++; register(); return PALHost.result(PALHost.SUCCESS, "session", session);
             case "btc.stop": stop(); return ok();
-            case "btc.take": {
-                ParcelFileDescriptor end = untaken.remove(data.getString("channel"));
-                return end == null ? unavailable() : PALHost.result(PALHost.SUCCESS, "fd", end.detachFd());
-            }
+            case "btc.take": return SocketStream.take(data);
             case "btc.stopListening": return listening.remove(data.getInt("number")) ? ok() : PALHost.result(PALHost.INVALID);
             case "btc.unpublish": {
                 Server server = servers.remove(Long.parseLong(data.getString("record")));
@@ -302,21 +288,21 @@ final class AndroidBluetoothClassic {
             // It always asks for pairing and encryption: a record comes before anybody says whether its channel needs them.
             try { opened = adapter.listenUsingRfcommWithServiceRecord(record.name.isEmpty() ? record.service.toString() : record.name, record.service); }
             catch (IOException | SecurityException failure) { return false; }
-            socket = opened; run(() -> accept(opened)); return true;
+            socket = opened; SocketStream.run(() -> accept(opened)); return true;
         }
         private void accept(BluetoothServerSocket from) {
             while (true) {
                 final BluetoothSocket peer;
                 try { peer = from.accept(); } catch (IOException ended) { break; }
                 synchronized (AndroidBluetoothClassic.class) {
-                    if (socket != from || !registered || !listening.contains(record.channel)) { closeQuietly(peer); continue; }
+                    if (socket != from || !registered || !listening.contains(record.channel)) { SocketStream.closeQuietly(peer); continue; }
                     opened(peer, "0", record.channel);
                 }
             }
             synchronized (AndroidBluetoothClassic.class) { if (socket == from) socket = null; }
-            closeQuietly(from);
+            SocketStream.closeQuietly(from);
         }
-        void close() { BluetoothServerSocket old = socket; socket = null; if (old != null) closeQuietly(old); }
+        void close() { BluetoothServerSocket old = socket; socket = null; if (old != null) SocketStream.closeQuietly(old); }
     }
 
     // Channels
@@ -331,58 +317,24 @@ final class AndroidBluetoothClassic {
         catch (IOException failure) { return unavailable(); }
         if (may(Manifest.permission.BLUETOOTH_SCAN)) adapter.cancelDiscovery();
         opening.add(socket); int asked = session;
-        run(() -> {
+        SocketStream.run(() -> {
             boolean isOpen = false;
             try { socket.connect(); isOpen = true; } catch (IOException | RuntimeException failure) { /* It is told below. */ }
             synchronized (AndroidBluetoothClassic.class) {
                 boolean wanted = opening.remove(socket) && registered && asked == session;
                 if (isOpen && wanted) opened(socket, request, 0);
-                else { closeQuietly(socket); if (wanted) failed(request, device.getAddress()); }
+                else { SocketStream.closeQuietly(socket); if (wanted) failed(request, device.getAddress()); }
             }
         });
         return ok();
     }
     private static void failed(String request, String device) { tell("btc.opened", "request", request, "device", device, "number", 0, "status", PALHost.UNAVAILABLE); }
     private static void opened(BluetoothSocket socket, String request, int number) {
-        String device = socket.getRemoteDevice().getAddress(); Channel channel;
-        try { channel = new Channel(socket); } catch (IOException failure) { closeQuietly(socket); if (!request.equals("0")) failed(request, device); return; }
-        String id = Long.toString(nextChannel++); channels.add(channel); untaken.put(id, channel.given); channel.start();
+        String device = socket.getRemoteDevice().getAddress(), id;
+        try { id = SocketStream.open(socket); } catch (IOException failure) { SocketStream.closeQuietly(socket); if (!request.equals("0")) failed(request, device); return; }
         tell("btc.opened", "request", request, "device", device, "number", number, "status", PALHost.SUCCESS, "channel", id,
             "incoming", socket.getMaxReceivePacketSize(), "outgoing", socket.getMaxTransmitPacketSize());
     }
-
-    /** Android gives a socket's streams but not its descriptor, so their bytes are carried to and from one end of a local pair. */
-    private static final class Channel {
-        final ParcelFileDescriptor given;
-        private final ParcelFileDescriptor kept;
-        private final BluetoothSocket socket;
-        private int running = 2;
-        Channel(BluetoothSocket socket) throws IOException {
-            this.socket = socket; ParcelFileDescriptor[] pair = ParcelFileDescriptor.createSocketPair(); kept = pair[0]; given = pair[1];
-        }
-        void start() {
-            run(() -> { try { carry(socket.getInputStream(), new FileOutputStream(kept.getFileDescriptor())); } catch (IOException ended) { /* The device left. */ } finish(); });
-            run(() -> { try { carry(new FileInputStream(kept.getFileDescriptor()), socket.getOutputStream()); } catch (IOException ended) { /* The program left. */ } finish(); });
-        }
-        private static void carry(InputStream from, OutputStream to) throws IOException {
-            byte[] bytes = new byte[16 * 1024];
-            for (int count; (count = from.read(bytes)) >= 0;) { to.write(bytes, 0, count); to.flush(); }
-        }
-        /** Either direction ending ends both. Shutting down wakes the other thread; the last one closes the descriptor. */
-        private void finish() {
-            end(); boolean last;
-            synchronized (this) { last = --running == 0; }
-            if (!last) return;
-            closeQuietly(kept); synchronized (AndroidBluetoothClassic.class) { channels.remove(this); }
-        }
-        synchronized void end() {
-            if (running > 0) try { Os.shutdown(kept.getFileDescriptor(), OsConstants.SHUT_RDWR); } catch (ErrnoException ignored) { /* It was already. */ }
-            closeQuietly(socket);
-        }
-    }
-
-    private static void run(Runnable body) { Thread thread = new Thread(body, "TKPBluetooth"); thread.setDaemon(true); thread.start(); }
-    private static void closeQuietly(java.io.Closeable value) { try { value.close(); } catch (IOException ignored) { /* It is gone either way. */ } }
 
     /** Ends what the handler asked for. Its channels, records and listeners stay. */
     private static void stop() {
@@ -390,15 +342,12 @@ final class AndroidBluetoothClassic {
         try { stopInquiry(); } catch (SecurityException ignored) { /* It ends by itself. */ }
         PALHost.context.unregisterReceiver(receiver); registered = false;
         waiting.clear(); connected.clear();
-        for (BluetoothSocket socket : opening) closeQuietly(socket);
+        for (BluetoothSocket socket : opening) SocketStream.closeQuietly(socket);
         opening.clear();
     }
     static synchronized void shutdown() {
         stop(); listening.clear();
         for (Server server : servers.values()) server.close();
         servers.clear();
-        for (ParcelFileDescriptor end : untaken.values()) closeQuietly(end);
-        untaken.clear();
-        for (Channel channel : new ArrayList<>(channels)) channel.end();
     }
 }

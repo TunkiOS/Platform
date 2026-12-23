@@ -70,6 +70,9 @@ private func makeBluetoothTable() -> UnsafePointer<TKPBluetoothInterface> {
         return issue("bt.notify", ["characteristic": characteristic, "data": data])
     }
     value.publishServicesAsync = { publish($0, $1, $2) }
+    value.gattClient = gattClientTable
+    value.gattServer = gattServerTable
+    value.l2cap = channelTable
     value.classic = classicTable
     return table(value)
 }
@@ -88,6 +91,7 @@ func dispatchBluetooth(_ event: Fields) -> Bool {
                 }
             case "bt.connected": bluetoothHandler.connected?(bluetoothHandler.context, request, device, status)
             case "bt.disconnected": bluetoothHandler.disconnected?(bluetoothHandler.context, device, status)
+            case "bt.mtuChanged": bluetoothHandler.mtuChanged?(bluetoothHandler.context, device, UInt16(clamping: number(event, "mtu")))
             case "bt.services":
                 let services = event["services"] as? [String] ?? []
                 withStrings(services) { bluetoothHandler.servicesDiscovered?(bluetoothHandler.context, request, device, $0, services.count, status) }

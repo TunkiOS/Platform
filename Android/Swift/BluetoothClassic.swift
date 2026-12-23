@@ -114,7 +114,7 @@ let classicTable: UnsafePointer<TKPBluetoothClassicInterface> = {
 }()
 
 /// Takes the descriptor of a channel that opened, which is this side's to close from then on.
-private func takeDescriptor(_ event: Fields) -> Int32? {
+func takeDescriptor(_ event: Fields) -> Int32? {
     guard let channel = event["channel"] as? String else { return nil }
     let result = command("btc.take", ["channel": channel])
     return resultStatus(result) == .success ? Int32(exactly: number(result, "fd")) : nil

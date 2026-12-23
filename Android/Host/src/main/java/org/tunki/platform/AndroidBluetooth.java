@@ -57,29 +57,36 @@ final class AndroidBluetooth {
         }
         @Override public void onScanFailed(int error) { scanning = false; PALHost.emit("bt.state", "state", 4); }
     };
-    private static final class Session extends BluetoothGattCallback {
+    private static final class Session extends BluetoothGattCallback implements AndroidGATTClient.Turn {
         final String device, connectRequest;
         volatile BluetoothGatt gatt;
         volatile boolean connected;
         volatile int mtu = 23;
         private String request, operation, attribute;
-        Session(String device, String request) { this.device = device; this.connectRequest = request; }
+        /** The device's attributes by instance. What is asked there, and by UUID here, takes turns. */
+        final AndroidGATTClient.Peer peer;
+        Session(String device, String request) { this.device = device; this.connectRequest = request; this.peer = new AndroidGATTClient.Peer(device, this); }
+        @Override public boolean take() { return begin("instance", null, null); }
+        @Override public void give() { finish("instance"); }
+        @Override public BluetoothGatt gatt() { return gatt; }
         synchronized boolean begin(String operation, String request, String attribute) {
             if (this.operation != null || !connected) return false;
             this.operation = operation; this.request = request; this.attribute = attribute; return true;
         }
         synchronized String finish(String expected) {
             if (!expected.equals(operation)) return null;
-            String result = request; request = null; operation = null; attribute = null; return result;
+            String result = request; request = null; operation = null; attribute = null;
+            if (!expected.equals("instance")) peer.next();
+            return result;
         }
         @Override public void onConnectionStateChange(BluetoothGatt gatt, int status, int newState) {
             this.gatt = gatt;
             if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
-                connected = true; PALHost.emit("bt.connected", "request", connectRequest, "device", device, "status", PALHost.SUCCESS);
+                connected = true; PALHost.emit("bt.connected", "request", connectRequest, "device", device, "status", PALHost.SUCCESS); peer.connected();
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 if (!connected) PALHost.emit("bt.connected", "request", connectRequest, "device", device, "status", PALHost.UNAVAILABLE);
                 else PALHost.emit("bt.disconnected", "device", device, "status", status(status));
-                failPending(); connected = false; connections.remove(device, this); gatt.close();
+                failPending(); connected = false; peer.disconnected(); connections.remove(device, this); gatt.close();
             }
         }
         private synchronized void failPending() {
@@ -89,26 +96,37 @@ final class AndroidBluetooth {
             else if (operation.equals("write")) PALHost.emit("bt.written", "request", request, "device", device, "characteristic", attribute, "status", PALHost.UNAVAILABLE);
             request = null; operation = null; attribute = null;
         }
-        @Override public void onMtuChanged(BluetoothGatt gatt, int mtu, int status) { if (status == BluetoothGatt.GATT_SUCCESS) this.mtu = mtu; }
+        @Override public void onMtuChanged(BluetoothGatt gatt, int mtu, int status) {
+            if (status == BluetoothGatt.GATT_SUCCESS) { this.mtu = mtu; PALHost.emit("bt.mtuChanged", "device", device, "mtu", mtu); }
+            peer.finished("mtu", status, null);
+        }
+        @Override public void onServiceChanged(BluetoothGatt gatt) { peer.invalidated(); }
+        @Override public void onReadRemoteRssi(BluetoothGatt gatt, int rssi, int status) { peer.finished("rssi", status, new byte[]{(byte) rssi}); }
+        @Override public void onDescriptorRead(BluetoothGatt gatt, BluetoothGattDescriptor descriptor, int status, byte[] value) { peer.finished("readDescriptor", status, value); }
+        @SuppressWarnings("deprecation")
+        @Override public void onDescriptorRead(BluetoothGatt gatt, BluetoothGattDescriptor descriptor, int status) { if (Build.VERSION.SDK_INT < 33) peer.finished("readDescriptor", status, descriptor.getValue()); }
         @Override public void onServicesDiscovered(BluetoothGatt gatt, int code) {
+            if (peer.finished("services", code, null)) return;
             String request = finish("services"); if (request == null) return;
             JSONArray ids = new JSONArray(); if (code == BluetoothGatt.GATT_SUCCESS) for (BluetoothGattService service : gatt.getServices()) ids.put(service.getUuid().toString());
             PALHost.emit("bt.services", "request", request, "device", device, "status", status(code), "services", ids);
         }
         private void readResult(BluetoothGattCharacteristic characteristic, byte[] value, int code) {
+            if (peer.finished("read", code, value)) return;
             String request = finish("read"); if (request == null) return;
             PALHost.emit("bt.value", "request", request, "device", device, "characteristic", characteristic.getUuid().toString(), "status", status(code), "data", PALHost.base64(value));
         }
         @Override public void onCharacteristicRead(BluetoothGatt gatt, BluetoothGattCharacteristic characteristic, byte[] value, int code) { readResult(characteristic, value, code); }
         @Override public void onCharacteristicRead(BluetoothGatt gatt, BluetoothGattCharacteristic characteristic, int code) { if (Build.VERSION.SDK_INT < 33) readResult(characteristic, characteristic.getValue(), code); }
         @Override public void onCharacteristicWrite(BluetoothGatt gatt, BluetoothGattCharacteristic characteristic, int code) {
+            if (peer.finished("write", code, null)) return;
             String request = finish("write"); if (request != null) PALHost.emit("bt.written", "request", request, "device", device, "characteristic", characteristic.getUuid().toString(), "status", status(code));
             else finish("writeWithoutResponse");
         }
-        private void changed(BluetoothGattCharacteristic characteristic, byte[] value) { PALHost.emit("bt.value", "request", "0", "device", device, "characteristic", characteristic.getUuid().toString(), "status", PALHost.SUCCESS, "data", PALHost.base64(value)); }
+        private void changed(BluetoothGattCharacteristic characteristic, byte[] value) { PALHost.emit("bt.value", "request", "0", "device", device, "characteristic", characteristic.getUuid().toString(), "status", PALHost.SUCCESS, "data", PALHost.base64(value)); peer.changed(characteristic, value); }
         @Override public void onCharacteristicChanged(BluetoothGatt gatt, BluetoothGattCharacteristic characteristic, byte[] value) { changed(characteristic, value); }
         @Override public void onCharacteristicChanged(BluetoothGatt gatt, BluetoothGattCharacteristic characteristic) { if (Build.VERSION.SDK_INT < 33) changed(characteristic, characteristic.getValue()); }
-        @Override public void onDescriptorWrite(BluetoothGatt gatt, BluetoothGattDescriptor descriptor, int status) { finish("descriptor"); }
+        @Override public void onDescriptorWrite(BluetoothGatt gatt, BluetoothGattDescriptor descriptor, int status) { if (!peer.finished("writeDescriptor", status, null)) finish("descriptor"); }
         BluetoothGattCharacteristic characteristic(UUID id) {
             BluetoothGattCharacteristic found = null;
             if (gatt == null) return null;
@@ -119,6 +137,8 @@ final class AndroidBluetooth {
             return found;
         }
     }
+    /** A connected device's attributes by instance, or null. */
+    static AndroidGATTClient.Peer peer(String device) { Session session = connections.get(device); return session != null && session.connected ? session.peer : null; }
     static JSONObject command(String op, JSONObject data) throws JSONException {
         BluetoothAdapter adapter = PALHost.bluetoothAdapter();
         if (op.equals("bt.state")) return PALHost.result(PALHost.SUCCESS, "state", adapter == null ? 1 : !permitted() ? 2 : adapter.isEnabled() ? 4 : 3);
@@ -148,6 +168,7 @@ final class AndroidBluetooth {
             return PALHost.result(PALHost.SUCCESS);
         }
         Session session = connections.get(device);
+        if (session == null && op.equals("bt.mtu") && AndroidGATTServer.mtu(device) > 0) return PALHost.result(PALHost.SUCCESS, "length", AndroidGATTServer.mtu(device) - 3);
         if (session == null || session.gatt == null) return PALHost.result(PALHost.UNAVAILABLE);
         BluetoothGatt gatt = session.gatt;
         if (op.equals("bt.disconnect")) { gatt.disconnect(); return PALHost.result(PALHost.SUCCESS); }
@@ -332,12 +353,12 @@ final class AndroidBluetooth {
     private static final AdvertiseCallback advertiseCallback = new AdvertiseCallback() { @Override public void onStartFailure(int code) { advertising = false; } };
     private static JSONObject advertise(JSONObject data) throws JSONException {
         BluetoothAdapter adapter = PALHost.bluetoothAdapter(); BluetoothLeAdvertiser advertiser = adapter.getBluetoothLeAdvertiser();
-        if (advertiser == null || publishing || server == null) return PALHost.result(PALHost.UNAVAILABLE);
+        if (advertiser == null || publishing || server == null && !AndroidGATTServer.active()) return PALHost.result(PALHost.UNAVAILABLE);
         String name = data.optString("name"); if (!name.isEmpty() && !name.equals(adapter.getName())) return PALHost.result(PALHost.UNSUPPORTED);
         stopAdvertising(); AdvertiseData.Builder builder = new AdvertiseData.Builder().setIncludeDeviceName(!name.isEmpty());
         JSONArray services = PALHost.array(data, "services"); for (int i=0;i<services.length();i++) builder.addServiceUuid(new ParcelUuid(uuid(services.getString(i))));
         advertising = true; advertiser.startAdvertising(new AdvertiseSettings.Builder().setConnectable(true).build(), builder.build(), advertiseCallback); return PALHost.result(PALHost.SUCCESS);
     }
     private static void stopAdvertising() { if (advertising) { advertising = false; BluetoothLeAdvertiser advertiser = PALHost.bluetoothAdapter().getBluetoothLeAdvertiser(); if (advertiser != null) advertiser.stopAdvertising(advertiseCallback); } }
-    static void shutdown() { try { stopScan(); unpublish(); for (Session session : connections.values()) if (session.gatt != null) session.gatt.close(); } catch (SecurityException ignored) { } finally { connections.clear(); } }
+    static void shutdown() { AndroidGATTClient.stop(); try { stopScan(); unpublish(); for (Session session : connections.values()) if (session.gatt != null) session.gatt.close(); } catch (SecurityException ignored) { } finally { connections.clear(); } }
 }
