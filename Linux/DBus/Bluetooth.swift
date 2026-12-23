@@ -35,12 +35,16 @@ enum BLEEvent: Sendable {
     case notification(String, String, [UInt8])
     case subscription(String, String, Bool)
     case centralDisconnected(String)
+    /// The longest packet of a connection's ATT channel, whichever side opened it.
+    case mtu(String, Int)
 }
 
 struct BLECallbacks: Sendable {
     var event: @Sendable (BLEEvent) -> Void
     var read: @Sendable (String, String) async -> [UInt8]?
     var write: @Sendable (String, String, [UInt8]) async -> Bool
+    /// The same by attribute instances, for a transport that is a `GATTTransport`.
+    var gatt: GATTCallbacks
 }
 
 protocol BLETransport: Sendable {
@@ -89,12 +93,13 @@ private actor BluetoothRadio {
 private final class BluetoothProvider: @unchecked Sendable {
     let loop: PALLoop
     let jobs = ServiceJobs()
+    private(set) lazy var gatt: GATTProvider = GATTProvider(loop: loop, transport: { [unowned self] in await self.radio.selected() })
     private let preferFloss: Bool
-    private lazy var radio = BluetoothRadio(preferFloss: preferFloss, callbacks: BLECallbacks(event: { [weak self] event in
+    private lazy var radio: BluetoothRadio = BluetoothRadio(preferFloss: preferFloss, callbacks: BLECallbacks(event: { [weak self] event in
         self?.loop.post { self?.deliver(event) }
     }, read: { [weak self] device, uuid in await self?.serverRead(device, uuid) }, write: { [weak self] device, uuid, data in
         await self?.serverWrite(device, uuid, data) ?? false
-    }))
+    }, gatt: gatt.callbacks))
     private var handler: TKPBluetoothHandler?
     private var server: TKPBluetoothServerHandler?
     private var serverGeneration: UInt64 = 0
@@ -167,11 +172,16 @@ private final class BluetoothProvider: @unchecked Sendable {
                     ad.data.withUnsafeBufferPointer { h.deviceDiscovered?(h.context, device, name, ad.rssi, $0.baseAddress, $0.count) }
                 }
             }
-        case .disconnected(let device): if let h = handler { device.withCString { h.disconnected?(h.context, $0, .success) } }
+        case .disconnected(let device):
+            gatt.disconnected(device)
+            if let h = handler { device.withCString { h.disconnected?(h.context, $0, .success) } }
         case .notification(let device, let uuid, let data): if let h = handler { deliverValue(h, 0, device, uuid, data, .success) }
         case .subscription(let device, let uuid, let enabled):
             if let h = server { device.withCString { device in uuid.withCString { h.subscriptionChanged?(h.context, device, $0, enabled) } } }
         case .centralDisconnected(let device): if let h = server { device.withCString { h.centralDisconnected?(h.context, $0) } }
+        case .mtu(let device, let mtu):
+            gatt.mtuChanged(device, mtu)
+            if let h = handler { device.withCString { h.mtuChanged?(h.context, $0, UInt16(clamping: mtu)) } }
         }
     }
     // Server handlers have synchronous return values but run on the PAL loop.
@@ -249,7 +259,7 @@ private final class BluetoothProvider: @unchecked Sendable {
         setHandler(nil); setServer(nil)
         publication = nil
         let radio = self.radio
-        let tasks = jobs.cancel()
+        let tasks = jobs.cancel() + gatt.shutdown()
         _ = bounded { await radio.shutdown(); for task in tasks { await task.value }; return true }
         loop.clear()
     }
@@ -273,11 +283,16 @@ private var bluetooth: BluetoothProvider!
 public func shutdownBluetooth() { bluetooth?.shutdown(); shutdownClassic() }
 public func installBluetooth(_ core: UnsafePointer<TKPInterface>, preferFloss: Bool) -> UnsafePointer<TKPBluetoothInterface> {
     if bluetooth == nil { bluetooth = BluetoothProvider(core, preferFloss: preferFloss) }
-    if bluetoothTable == nil { bluetoothTable = makeBluetoothTable(classic: installClassic(core, preferFloss: preferFloss)) }
+    if bluetoothTable == nil {
+        installGATT(bluetooth.gatt)
+        // Floss has no attribute instances yet, and a program that finds these tables uses nothing else.
+        let instances = !preferFloss || bounded { await FlossTransport.enabled() } == false
+        bluetoothTable = makeBluetoothTable(classic: installClassic(core, preferFloss: preferFloss), instances: instances)
+    }
     return bluetoothTable
 }
 private var bluetoothTable: UnsafePointer<TKPBluetoothInterface>!
-private func makeBluetoothTable(classic: UnsafePointer<TKPBluetoothClassicInterface>) -> UnsafePointer<TKPBluetoothInterface> {
+private func makeBluetoothTable(classic: UnsafePointer<TKPBluetoothClassicInterface>, instances: Bool) -> UnsafePointer<TKPBluetoothInterface> {
     var value = TKPBluetoothInterface()
     value.size = UInt32(MemoryLayout<TKPBluetoothInterface>.size)
     value.version = UInt32(kTKPBluetoothVersion)
@@ -324,6 +339,7 @@ private func makeBluetoothTable(classic: UnsafePointer<TKPBluetoothClassicInterf
         let uuid = canonicalUUID(String(cString: characteristic))
         return bluetooth.simple { try await $0.notify(uuid, data) }
     }
+    if instances { (value.gattClient, value.gattServer, value.l2cap) = (gattClientTable, gattServerTable, channelTable) }
     value.classic = classic
     return table(value)
 }
