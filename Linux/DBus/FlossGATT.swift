@@ -368,7 +368,9 @@ extension FlossTransport: GATTTransport {
             // A socket listens, or its last wait for a channel is over: either way it is to accept again.
             guard arguments.count == 2, let properties = arguments.first?.properties, let id = properties["id"]?.integer.map(UInt64.init) else { return }
             guard arguments[1].integer == 0, let psm = properties["psm"].flatMap(flossValue)?.integer.flatMap(UInt16.init(exactly:)), psm > 0 else {
-                if gatt.listeners[id] == .some(nil) { gatt.listeners[id] = 0 }
+                // This may come before the reply that tells of the socket.
+                if case .some(.some) = gatt.listeners[id] { return }
+                gatt.listeners[id] = 0
                 return
             }
             gatt.listeners[id] = psm

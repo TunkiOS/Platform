@@ -1052,7 +1052,11 @@ class FlossSockets(ServiceInterface):
     def Accept(self, callback: 'u', identifier: 't', timeout: 'a{sv}') -> 'u':
         if callback == 6:
             assert identifier == 21 and not timeout
-            asyncio.create_task(self.low_channel('OnHandleIncomingConnection', 'ta{sv}', [21], 21, 0x85, socket.SOCK_SEQPACKET))
+            async def arrive():
+                # A device first has to be told the number.
+                await asyncio.sleep(.3)
+                await self.low_channel('OnHandleIncomingConnection', 'ta{sv}', [21], 21, 0x85, socket.SOCK_SEQPACKET)
+            asyncio.create_task(arrive())
             return 0
         assert callback == 5 and identifier == 13 and not timeout
         self.accepts += 1
