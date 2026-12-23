@@ -4,20 +4,21 @@ import DBus
 import Foundation
 
 actor BlueZTransport: BLETransport {
-    private static let name = "org.bluez"
+    static let name = "org.bluez"
     private static let adapterInterface = "org.bluez.Adapter1"
-    private static let deviceInterface = "org.bluez.Device1"
-    private static let serviceInterface = "org.bluez.GattService1"
-    private static let characteristicInterface = "org.bluez.GattCharacteristic1"
-    private static let managerInterface = "org.bluez.GattManager1"
+    static let deviceInterface = "org.bluez.Device1"
+    static let serviceInterface = "org.bluez.GattService1"
+    static let characteristicInterface = "org.bluez.GattCharacteristic1"
+    static let descriptorInterface = "org.bluez.GattDescriptor1"
+    static let managerInterface = "org.bluez.GattManager1"
     private static let advertiserInterface = "org.bluez.LEAdvertisingManager1"
     private static let root = DBusObjectPath(rawValue: "/org/tunki/pal/gatt")!
     private static let advertisement = DBusObjectPath(rawValue: "/org/tunki/pal/advertisement")!
-    private let callbacks: BLECallbacks
-    private var connection: DBusConnection?
+    let callbacks: BLECallbacks
+    private(set) var connection: DBusConnection?
     private var connecting = false
     private var listener: Task<Void, Never>?
-    private var owner: DBusBusName?
+    private(set) var owner: DBusBusName?
     private var scanning = false
     private var duplicates = false
     private var filters: Set<String> = []
@@ -29,11 +30,13 @@ actor BlueZTransport: BLETransport {
     private var advertised = false
     private var publishedAdapter: DBusObjectPath?
     private var advertisingAdapter: DBusObjectPath?
+    /// What the attribute instances and LE channels need.
+    var gatt = BlueZGATT()
     typealias Objects = [DBusObjectPath: [String: [String: Argument]]]
     init(callbacks: BLECallbacks) { self.callbacks = callbacks }
 
-    private func endpoint(_ path: DBusObjectPath, _ interface: String) -> Endpoint { Endpoint(Self.name, path, interface) }
-    private func bus() async throws -> DBusConnection {
+    func endpoint(_ path: DBusObjectPath, _ interface: String) -> Endpoint { Endpoint(Self.name, path, interface) }
+    func bus() async throws -> DBusConnection {
         while connecting { try await Task.sleep(for: .milliseconds(15)) }
         try Task.checkCancellation()
         connecting = true
@@ -57,11 +60,12 @@ actor BlueZTransport: BLETransport {
         if let connection { await connection.close() }
         connection = nil; owner = nil
         for device in connected { callbacks.event(.disconnected(device)) }
+        resetInstances()
         scanning = false; connected.removeAll(); notificationPaths.removeAll()
         published.removeAll(); publishedPaths.removeAll(); advertised = false
         publishedAdapter = nil; advertisingAdapter = nil
     }
-    private func objects(_ connection: DBusConnection) async throws -> Objects {
+    func objects(_ connection: DBusConnection) async throws -> Objects {
         let reply = try await endpoint(DBusObjectPath(rawValue: "/")!, "org.freedesktop.DBus.ObjectManager").call(connection, "GetManagedObjects")
         guard case .dictionary(let entries)? = reply.first else { throw ServiceError.unavailable }
         var result: Objects = [:]
@@ -71,13 +75,13 @@ actor BlueZTransport: BLETransport {
         }
         return result
     }
-    private func adapter(_ objects: Objects, requiring extra: String? = nil) throws -> DBusObjectPath {
+    func adapter(_ objects: Objects, requiring extra: String? = nil) throws -> DBusObjectPath {
         guard let result = objects.keys.sorted(by: { $0.rawValue < $1.rawValue }).first(where: {
             objects[$0]?[Self.adapterInterface] != nil && (extra == nil || objects[$0]?[extra!] != nil)
         }) else { throw ServiceError.unavailable }
         return result
     }
-    private func device(_ identifier: String, _ objects: Objects) throws -> DBusObjectPath {
+    func device(_ identifier: String, _ objects: Objects) throws -> DBusObjectPath {
         let matches = objects.filter { _, interfaces in interfaces[Self.deviceInterface]?["Address"]?.text?.caseInsensitiveCompare(identifier) == .orderedSame }
         guard matches.count == 1, let path = matches.keys.first else { throw ServiceError.invalid }
         return path
@@ -118,6 +122,7 @@ actor BlueZTransport: BLETransport {
         guard let connection, message.sender == owner else { return }
         let member = message.member?.rawValue
         guard member == "PropertiesChanged" || member == "InterfacesAdded" || member == "InterfacesRemoved" else { return }
+        await instanceSignal(message, connection)
         if let path = message.path, let (device, uuid) = notificationPaths[path], member == "PropertiesChanged",
            message.arguments.first?.text == Self.characteristicInterface, let value = message.arguments.dropFirst().first?.properties["Value"] {
             callbacks.event(.notification(device, uuid, value.byteValues))
@@ -151,10 +156,11 @@ actor BlueZTransport: BLETransport {
     func maximumWriteLength(_ identifier: String) async -> Int {
         guard let connection = try? await bus(), let objects = try? await self.objects(connection), let path = try? device(identifier, objects),
               objects[path]?[Self.deviceInterface]?["Connected"]?.boolean == true else { return 0 }
-        let mtu = objects.filter { $0.key.rawValue.hasPrefix(path.rawValue + "/") }.values.compactMap { $0[Self.characteristicInterface]?["MTU"]?.integer }.min() ?? 23
+        let mtu = objects.filter { $0.key.rawValue.hasPrefix(path.rawValue + "/") }.values.compactMap { $0[Self.characteristicInterface]?["MTU"]?.integer }.min()
+            ?? gatt.mtus[identifier] ?? 23
         return max(0, mtu - 3)
     }
-    private func resolved(_ identifier: String, _ connection: DBusConnection) async throws -> (DBusObjectPath, Objects) {
+    func resolved(_ identifier: String, _ connection: DBusConnection) async throws -> (DBusObjectPath, Objects) {
         let deadline = ContinuousClock.now + .seconds(15)
         while ContinuousClock.now < deadline {
             try Task.checkCancellation()
@@ -287,7 +293,7 @@ func method(_ name: String, _ input: String, _ output: String = "", _ handler: @
 func dbusProperties(_ properties: [String: Argument]) -> [DBusInterfaceImplementation.Property] {
     properties.map { key, value in .init(name: key, type: value.type, get: { value }) }
 }
-private func managedObjects(_ objects: BlueZTransport.Objects) -> Argument {
+func managedObjects(_ objects: BlueZTransport.Objects) -> Argument {
     let interfaceType = DBusSignature(rawValue: "a{sa{sv}}")!.first!
     let propertyType = DBusSignature(rawValue: "a{sv}")!.first!
     return .dictionary(.init(keyType: .objectPath, valueType: interfaceType, objects.map { path, interfaces in
@@ -299,7 +305,7 @@ func gattFlags(_ properties: UInt8) -> [String] {
     let all: [(UInt8, String)] = [(2, "read"), (4, "write-without-response"), (8, "write"), (16, "notify"), (32, "indicate")]
     return all.filter { properties & $0.0 != 0 }.map(\.1)
 }
-private func gattProperties(_ flags: [String]) -> UInt8 {
+func gattProperties(_ flags: [String]) -> UInt8 {
     let all: [(UInt8, String)] = [(2, "read"), (4, "write-without-response"), (8, "write"), (16, "notify"), (32, "indicate")]
     return all.reduce(0) { $0 | (flags.contains($1.1) ? $1.0 : 0) }
 }

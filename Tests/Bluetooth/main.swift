@@ -1,5 +1,6 @@
 // The service discovery of classic Bluetooth: records from the specification's
-// encoding, and a client with a scripted server. Run with the DBus trait.
+// encoding, and a client with a scripted server. Then GATT, in gatt.swift. Run
+// with the DBus trait.
 #if DBus
 import Dispatch
 import Foundation
@@ -91,6 +92,8 @@ check(ask("1101") { [0x01] + $0[1..<3] + [0, 2, 0, 3] } == nil, "an error is one
 check(ask("1101") { [0x07, 0xAA, 0xAA] + reply($0, [0x35, 0x00], [])[3...] } == nil, "an answer to something else isn't taken")
 check(ask("1101") { reply($0, [0x35, 0x09, 0x35], []) } == nil, "nor is half a record")
 check(ask("1101") { _ in nil } == nil, "a device that goes away has no records")
+
+testGATT()
 
 print(failures == 0 ? "ok" : "\(failures) failures")
 exit(failures == 0 ? 0 : 1)

@@ -59,7 +59,7 @@ each its own table and header, and null when it has none:
 | `org.tunki.metal` | `TKPMetal.h` | Device selection, resource and pipeline creation, command encoding, submission and completion |
 | `org.tunki.monitors` | `TKPMonitors.h` | Stable monitor identities, immutable topology snapshots, modes, and supported global configuration |
 | `org.tunki.scenes` | `TKPScenes.h` | Application scene lifecycle, interactive and presentation roles, and window membership |
-| `org.tunki.bluetooth` | `TKPBluetooth.h` | Scanning, connecting and GATT as a central, and advertising; what Core Bluetooth is built on. Its optional `classic` table is classic Bluetooth: the controller, devices, inquiry, pairing, service records, and RFCOMM and L2CAP channels; what IOBluetooth is built on |
+| `org.tunki.bluetooth` | `TKPBluetooth.h` | Scanning, connecting and GATT as a central, and advertising; what Core Bluetooth is built on. Its optional `gattClient`, `gattServer` and `l2cap` tables add attribute instances and LE channels. Its optional `classic` table is classic Bluetooth: the controller, devices, inquiry, pairing, service records, and RFCOMM and L2CAP channels; what IOBluetooth is built on |
 | `org.tunki.storage` | `TKPStorage.h` | Small persistent values by domain and key: pairing keys, settings |
 | `org.tunki.network` | `TKPNetwork.h` | A TCP listener and non-blocking streams on the event loop, and advertising a service on the local network |
 | `org.tunki.wifi` | `TKPWiFi.h` | Interfaces, power, scanning, joining and the current network; what Core WLAN is built on |
@@ -291,6 +291,27 @@ support offsets, and prepared/offset writes return errors because the PAL
 has no transaction/offset contract. These are stack/ABI limitations to check
 as part of hardware validation.
 
+With BlueZ the table also has `gattClient`, `gattServer` and `l2cap`, which tell
+attributes of one UUID apart and answer servers' requests later. With Floss
+they are null for now. Limits that follow from BlueZ's D-Bus interface:
+
+- A connection's signal strength is known only while a scan sees the device,
+  and is 127 otherwise.
+- BlueZ tells that notifications of a characteristic are wanted, and by whom,
+  for the first central only. Another that wants them too isn't reported, but
+  gets each value that is sent to the first. If the first leaves, nothing is
+  known of the others until all have left.
+- `notificationFinished` means that BlueZ has the value, also for an
+  indication, whose confirmation it doesn't tie to a value.
+- A central's write that begins after a value's start is refused, as BlueZ
+  gives only the part. It puts a long write's parts together by itself.
+- A service that includes others is registered together with them, so
+  publishing or unpublishing it registers those anew.
+- An error other than ATT's common ones reaches the central only from 0x80 to
+  0x9F, and errors from a device are as exact as BlueZ's names for them.
+- LE channels are the kernel's Bluetooth sockets, joined to a local socket pair
+  that makes their packets a stream of bytes.
+
 Classic Bluetooth uses BlueZ for the controller, devices, inquiry, pairing and
 published records, and the kernel's Bluetooth sockets for channels and for
 reading a device's records, which BlueZ doesn't give. It has a bus connection
@@ -385,7 +406,7 @@ References for matching the supported release:
 `Scripts/test-chromeos.sh` uses a private D-Bus daemon and `python3-dbus-next`
 to exercise Shill, powerd, both Bluetooth transports, Secret Service and
 permission-gated GeoClue updates through the C ABI. It also runs
-`tkp-bluetooth-tests`, for service records and discovery. Kernel Bluetooth
+`tkp-bluetooth-tests`, for service records, discovery and attribute instances. Kernel Bluetooth
 sockets, and pairing with a real device, are not covered: they need a radio.
 The Docker test environment installs these dependencies. Real openFyde
 hardware is still needed to verify radio firmware, service versions, bus

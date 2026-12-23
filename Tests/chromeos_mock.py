@@ -22,6 +22,10 @@ SERVICE = BLUEZ_DEVICE + '/service0001'
 CHAR = SERVICE + '/char0002'
 UUID = '0000180d-0000-1000-8000-00805f9b34fb'
 CHAR_UUID = '00002a37-0000-1000-8000-00805f9b34fb'
+# The device of bluetooth_gatt_tests.c, which is there once its service is scanned for.
+INSTANCES_UUID = '00001234-0000-1000-8000-00805f9b34fb'
+INSTANCES_ADDRESS = '11:22:33:44:55:77'
+INSTANCES_DEVICE = '/org/bluez/hci0/dev_11_22_33_44_55_77'
 
 
 class ShillObject(ServiceInterface):
@@ -153,6 +157,8 @@ class BlueZAdapter(ServiceInterface):
     def SetDiscoveryFilter(self, values: 'a{sv}'):
         self.transport = values['Transport'].value
         assert self.transport in ('le', 'bredr')
+        if 'UUIDs' in values and values['UUIDs'].value == [INSTANCES_UUID]:
+            BlueZInstances(self.bus)
 
     @method()
     def StartDiscovery(self):
@@ -413,10 +419,244 @@ class BlueZCharacteristic(ServiceInterface):
         pass
 
 
-class BlueZGattManager(ServiceInterface):
+class BlueZInstances:
+    """A device with several attributes of one kind."""
     def __init__(self, bus):
+        self.bus = bus
+        self.device = BlueZInstancesDevice(self)
+        first, second, battery = (INSTANCES_DEVICE + name for name in ('/service0001', '/service0010', '/service0020'))
+        self.attributes = {
+            first: BlueZInstanceService(INSTANCES_UUID, True, [battery]),
+            first + '/char0002': BlueZInstance(first, ['read', 'notify']),
+            first + '/char0002/desc0004': BlueZInstanceDescriptor(first + '/char0002', '2901'),
+            first + '/char0002/desc0005': BlueZInstanceDescriptor(first + '/char0002', '2902'),
+            first + '/char0006': BlueZInstance(first, ['read', 'write', 'write-without-response'], self.written),
+            second: BlueZInstanceService(INSTANCES_UUID, True, []),
+            battery: BlueZInstanceService('0000180f-0000-1000-8000-00805f9b34fb', False, []),
+        }
+        self.failing = first + '/char0006'
+        bus.export(INSTANCES_DEVICE, self.device)
+        for path, attribute in self.attributes.items():
+            bus.export(path, attribute)
+        bus.add_message_handler(self.answer)
+
+    def answer(self, message):
+        """Fails a read as BlueZ does: the library logs an error that a method raises as if it were a fault."""
+        if message.message_type != MessageType.METHOD_CALL or message.path != self.failing or message.member != 'ReadValue':
+            return None
+        offset = message.body[0]['offset'].value if message.body[0] else 0
+        if offset == 0:
+            return Message.new_error(message, 'org.bluez.Error.NotAuthorized', 'Read not authorized')
+        return Message.new_error(message, 'org.bluez.Error.Failed', 'Operation failed with ATT error: 0x81')
+
+    def written(self, value, options):
+        # The program's writes, in order. Then one that has the first characteristic notify, and one that changes the database.
+        first = INSTANCES_DEVICE + '/service0001/char0002'
+        if value == bytes([0xFE]):
+            self.attributes[first].emit_properties_changed({'Value': bytes([5, 6])})
+        elif value == bytes([0xFF]):
+            self.bus.unexport(first + '/desc0004')
+        elif options['type'].value == 'command':
+            assert 'offset' not in options and value == bytes([self.attributes[self.failing].writes])
+        else:
+            assert options['offset'].value == 3 and value == bytes([7])
+
+    async def gone(self):
+        await asyncio.sleep(.05)
+        self.bus.remove_message_handler(self.answer)
+        for path in reversed([INSTANCES_DEVICE, *self.attributes]):
+            self.bus.unexport(path)
+
+
+class BlueZInstancesDevice(ServiceInterface):
+    def __init__(self, instances):
+        super().__init__('org.bluez.Device1')
+        self.instances, self.connected = instances, False
+
+    @dbus_property(access=PropertyAccess.READ)
+    def Address(self) -> 's':
+        return INSTANCES_ADDRESS
+
+    @dbus_property(access=PropertyAccess.READ)
+    def AddressType(self) -> 's':
+        return 'random'
+
+    @dbus_property(access=PropertyAccess.READ)
+    def Connected(self) -> 'b':
+        return self.connected
+
+    @dbus_property(access=PropertyAccess.READ)
+    def ServicesResolved(self) -> 'b':
+        return self.connected
+
+    @method()
+    def Connect(self):
+        self.connected = True
+        self.emit_properties_changed({'Connected': True, 'ServicesResolved': True})
+
+    @method()
+    def Disconnect(self):
+        self.connected = False
+        self.emit_properties_changed({'Connected': False, 'ServicesResolved': False})
+        asyncio.create_task(self.instances.gone())
+
+
+class BlueZInstanceService(ServiceInterface):
+    def __init__(self, uuid, primary, includes):
+        super().__init__('org.bluez.GattService1')
+        self.uuid, self.primary, self.includes = uuid, primary, includes
+
+    @dbus_property(access=PropertyAccess.READ)
+    def UUID(self) -> 's':
+        return self.uuid
+
+    @dbus_property(access=PropertyAccess.READ)
+    def Primary(self) -> 'b':
+        return self.primary
+
+    @dbus_property(access=PropertyAccess.READ)
+    def Includes(self) -> 'ao':
+        return self.includes
+
+
+class BlueZInstance(ServiceInterface):
+    def __init__(self, service, flags, written=None):
+        super().__init__('org.bluez.GattCharacteristic1')
+        self.service, self.flags, self.written, self.writes, self.notifying = service, flags, written, 0, False
+
+    @dbus_property(access=PropertyAccess.READ)
+    def UUID(self) -> 's':
+        return CHAR_UUID
+
+    @dbus_property(access=PropertyAccess.READ)
+    def Service(self) -> 'o':
+        return self.service
+
+    @dbus_property(access=PropertyAccess.READ)
+    def Flags(self) -> 'as':
+        return self.flags
+
+    @dbus_property(access=PropertyAccess.READ)
+    def Value(self) -> 'ay':
+        return bytes([1, 2, 3])
+
+    @method()
+    def ReadValue(self, options: 'a{sv}') -> 'ay':
+        value = bytes([1, 2, 3])[options['offset'].value if 'offset' in options else 0:]
+        # Announced as a notification is.
+        self.emit_properties_changed({'Value': value})
+        return value
+
+    @method()
+    def WriteValue(self, data: 'ay', options: 'a{sv}'):
+        self.written(data, options)
+        self.writes += 1
+
+    @method()
+    def StartNotify(self):
+        assert not self.notifying
+        self.notifying = True
+
+    @method()
+    def StopNotify(self):
+        assert self.notifying
+        self.notifying = False
+
+
+class BlueZInstanceDescriptor(ServiceInterface):
+    def __init__(self, characteristic, uuid):
+        super().__init__('org.bluez.GattDescriptor1')
+        self.characteristic, self.uuid = characteristic, f'0000{uuid}-0000-1000-8000-00805f9b34fb'
+
+    @dbus_property(access=PropertyAccess.READ)
+    def UUID(self) -> 's':
+        return self.uuid
+
+    @dbus_property(access=PropertyAccess.READ)
+    def Characteristic(self) -> 'o':
+        return self.characteristic
+
+    @method()
+    def ReadValue(self, options: 'a{sv}') -> 'ay':
+        return b'Name'
+
+
+class BlueZCentral:
+    """What bluetooth_gatt_tests.c is asked by a central, once it has published a service that includes another."""
+    def __init__(self, bus, device, sender, root):
+        self.bus, self.device, self.sender, self.root = bus, device, sender, root
+        self.values = asyncio.Queue()
+
+    async def call(self, path, interface, member, signature='', *body):
+        return await self.bus.call(Message(destination=self.sender, path=path, interface=interface, member=member, signature=signature, body=list(body)))
+
+    async def ask(self, path, member, *body, kind='Characteristic', signature=None):
+        signature = signature if signature is not None else 'a{sv}' if len(body) == 1 else 'aya{sv}' if body else ''
+        return await self.call(path, f'org.bluez.Gatt{kind}1', member, signature, *body)
+
+    def heard(self, message):
+        if message.message_type == MessageType.SIGNAL and message.sender == self.sender and message.member == 'PropertiesChanged':
+            self.values.put_nowait((message.path, message.body[1]['Value'].value))
+
+    async def objects(self):
+        reply = await self.call(self.root, 'org.freedesktop.DBus.ObjectManager', 'GetManagedObjects')
+        assert reply.message_type == MessageType.METHOD_RETURN, reply.body
+        return {path: {name: {key: value.value for key, value in values.items()} for name, values in interfaces.items()} for path, interfaces in reply.body[0].items()}
+
+    async def run(self, objects):
+        assert all(path.startswith(self.root + '/') for path in objects)
+        services = [self.root + '/service0', self.root + '/service1']
+        assert objects[services[0]]['org.bluez.GattService1'] == {'UUID': '0000180f-0000-1000-8000-00805f9b34fb', 'Primary': False}
+        assert objects[services[1]]['org.bluez.GattService1'] == {'UUID': INSTANCES_UUID, 'Primary': True, 'Includes': [services[0]]}
+        one, two, secret = (services[1] + f'/char{index}' for index in range(3))
+        for path, flags in ((one, {'read', 'write', 'notify'}), (two, {'indicate'}), (secret, {'encrypt-read', 'encrypt-authenticated-write', 'authorize'})):
+            values = objects[path]['org.bluez.GattCharacteristic1']
+            assert values['UUID'] == CHAR_UUID and values['Service'] == services[1] and set(values['Flags']) == flags, values
+            assert ('NotifyAcquired' in values) == (path != secret)
+        described = objects[one + '/desc0']['org.bluez.GattDescriptor1']
+        assert described == {'UUID': '00002901-0000-1000-8000-00805f9b34fb', 'Characteristic': one, 'Flags': ['read']}
+
+        options = {'device': v('o', BLUEZ_DEVICE), 'link': v('s', 'LE'), 'mtu': v('q', 100)}
+        reply = await self.ask(one, 'ReadValue', {**options, 'offset': v('q', 1)})
+        assert reply.message_type == MessageType.METHOD_RETURN and reply.body == [bytes([2, 3])], reply.body
+        reply = await self.ask(one + '/desc0', 'ReadValue', options, kind='Descriptor')
+        assert reply.message_type == MessageType.METHOD_RETURN and reply.body == [b'Rate'], reply.body
+        # Not asked of the program.
+        reply = await self.ask(one, 'WriteValue', bytes(), {**options, 'prepare-authorize': v('b', True)})
+        assert reply.message_type == MessageType.METHOD_RETURN, reply.body
+        reply = await self.ask(one, 'WriteValue', bytes([1]), {**options, 'offset': v('q', 1)})
+        assert reply.error_name == 'org.bluez.Error.InvalidOffset', reply.body
+        reply = await self.ask(one, 'WriteValue', bytes([4]), {**options, 'type': v('s', 'reliable')})
+        assert reply.message_type == MessageType.METHOD_RETURN, reply.body
+        reply = await self.ask(one, 'WriteValue', bytes([5]), {**options, 'type': v('s', 'request')})
+        assert reply.error_name == 'org.bluez.Error.Failed' and reply.body == ['0x82'], reply.body
+        reply = await self.ask(two, 'ReadValue', options)
+        assert reply.error_name == 'org.bluez.Error.NotPermitted', reply.body
+
+        rule = f"type='signal',sender='{self.sender}'"
+        reply = await self.bus.call(Message(destination='org.freedesktop.DBus', path='/org/freedesktop/DBus', interface='org.freedesktop.DBus', member='AddMatch', signature='s', body=[rule]))
+        assert reply.message_type == MessageType.METHOD_RETURN, reply.body
+        self.bus.add_message_handler(self.heard)
+        # BlueZ names a central as it asks for a socket, and does without one.
+        reply = await self.ask(one, 'AcquireNotify', options)
+        assert reply.error_name == 'org.bluez.Error.NotSupported', reply.body
+        await self.ask(one, 'StartNotify')
+        assert await asyncio.wait_for(self.values.get(), 5) == (one, bytes(range(97)))
+        await self.ask(one, 'StopNotify')
+        # Without that, it is the device that is connected.
+        self.device.connected = True
+        await self.ask(two, 'StartNotify')
+        assert await asyncio.wait_for(self.values.get(), 5) == (two, bytes([1]))
+        self.bus.remove_message_handler(self.heard)
+        self.device.connected = False
+        self.device.emit_properties_changed({'Connected': False})
+
+
+class BlueZGattManager(ServiceInterface):
+    def __init__(self, bus, device):
         super().__init__('org.bluez.GattManager1')
-        self.bus, self.sender = bus, None
+        self.bus, self.device, self.sender = bus, device, None
+        self.applications = set()
         bus.add_message_handler(self.track)
 
     def track(self, message):
@@ -425,8 +665,16 @@ class BlueZGattManager(ServiceInterface):
 
     @method()
     async def RegisterApplication(self, path: 'o', options: 'a{sv}'):
-        assert path.startswith('/org/tunki/pal/')
+        assert path.startswith('/org/tunki/pal/') and path not in self.applications
+        self.applications.add(path)
         sender = self.sender
+        if path.startswith('/org/tunki/pal/server'):
+            central = BlueZCentral(self.bus, self.device, sender, path)
+            objects = await central.objects()
+            if any('Includes' in interfaces.get('org.bluez.GattService1', {}) for interfaces in objects.values()):
+                assert self.applications == {path}
+                asyncio.create_task(central.run(objects))
+            return
         reply = await self.bus.call(Message(destination=sender, path=path,
                                              interface='org.freedesktop.DBus.ObjectManager', member='GetManagedObjects'))
         assert reply.message_type == MessageType.METHOD_RETURN, reply.body
@@ -445,7 +693,7 @@ class BlueZGattManager(ServiceInterface):
 
     @method()
     def UnregisterApplication(self, path: 'o'):
-        pass
+        self.applications.discard(path)
 
 
 class BlueZAdvertisingManager(ServiceInterface):
@@ -1061,7 +1309,7 @@ async def main():
     bus.export('/org/bluez', BlueZProfileManager())
     bus.export('/org/bluez/hci0', BlueZAdapter(bluez, classic, bus))
     bus.export(CLASSIC_DEVICE, classic)
-    bus.export('/org/bluez/hci0', BlueZGattManager(bus))
+    bus.export('/org/bluez/hci0', BlueZGattManager(bus, bluez))
     bus.export('/org/bluez/hci0', BlueZAdvertisingManager())
     bus.export(BLUEZ_DEVICE, bluez)
     bus.export(SERVICE, BlueZService())
