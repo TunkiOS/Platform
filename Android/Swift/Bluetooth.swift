@@ -70,6 +70,7 @@ private func makeBluetoothTable() -> UnsafePointer<TKPBluetoothInterface> {
         return issue("bt.notify", ["characteristic": characteristic, "data": data])
     }
     value.publishServicesAsync = { publish($0, $1, $2) }
+    value.classic = classicTable
     return table(value)
 }
 let bluetoothTable = makeBluetoothTable()
