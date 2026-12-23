@@ -961,7 +961,54 @@ class FlossSockets(ServiceInterface):
 
     @method()
     def RegisterCallback(self, path: 'o') -> 'u':
+        if path == '/org/tunki/pal/floss':
+            self.low = (self.adapter.sender, path)
+            return 6
         return 5
+
+    async def low_tell(self, member, signature, body, descriptors=()):
+        sender, path = self.low
+        reply = await self.adapter.bus.call(Message(destination=sender, path=path, interface='org.chromium.bluetooth.SocketManagerCallback',
+                                                    member=member, signature=signature, body=body, unix_fds=list(descriptors)))
+        assert reply.message_type == MessageType.METHOD_RETURN, reply.body
+
+    async def low_channel(self, member, signature, body, identifier, port, kind):
+        """A Low Energy channel that greets. Its socket keeps packets apart or doesn't, as Floss's own may."""
+        ours, theirs = socket.socketpair(socket.AF_UNIX, kind)
+        properties = {'id': v('t', identifier), 'remote_device': v('a{sv}', {'address': v('s', INSTANCES_ADDRESS), 'name': v('s', '')}),
+                      'sock_type': v('u', 4), 'flags': v('i', 0), 'fd': v('a{sv}', {'optional_value': v('h', 0)}), 'port': v('i', port),
+                      'uuid': v('a{sv}', {}), 'max_rx_size': v('i', 990), 'max_tx_size': v('i', 330)}
+        if member == 'OnOutgoingConnectionResult':
+            properties = {'optional_value': v('a{sv}', properties)}
+        ours.send(b'low')
+        await self.low_tell(member, signature, body + [properties], descriptors=[theirs.fileno()])
+        theirs.close()
+        ours.close()
+
+    def low_ready(self, identifier, psm, status):
+        return self.low_tell('OnIncomingSocketReady', 'a{sv}u', [{'id': v('t', identifier), 'sock_type': v('u', 4), 'flags': v('i', 0),
+                                                                  'psm': v('a{sv}', {'optional_value': v('i', psm)})}, status])
+
+    @method()
+    def ListenUsingInsecureL2capLeChannel(self, callback: 'u') -> 'a{sv}':
+        assert callback == 6
+        asyncio.create_task(self.low_ready(21, 0x85, 0))
+        return {'status': v('u', 0), 'id': v('t', 21)}
+
+    @method()
+    def ListenUsingL2capLeChannel(self, callback: 'u') -> 'a{sv}':
+        assert callback == 6
+        asyncio.create_task(self.low_ready(22, 0, 1))
+        return {'status': v('u', 0), 'id': v('t', 22)}
+
+    @method()
+    def CreateInsecureL2capLeChannel(self, callback: 'u', device: 'a{sv}', psm: 'i') -> 'a{sv}':
+        assert callback == 6 and device['address'].value == INSTANCES_ADDRESS
+        if psm == 0x80:
+            asyncio.create_task(self.low_channel('OnOutgoingConnectionResult', 'tua{sv}', [23, 0], 23, psm, socket.SOCK_STREAM))
+            return {'status': v('u', 0), 'id': v('t', 23)}
+        asyncio.create_task(self.low_tell('OnOutgoingConnectionResult', 'tua{sv}', [24, 1, {}]))
+        return {'status': v('u', 0), 'id': v('t', 24)}
 
     async def connected(self, member, signature, body, identifier, port):
         """A channel that greets, and then gives back what it gets."""
@@ -1003,6 +1050,10 @@ class FlossSockets(ServiceInterface):
 
     @method()
     def Accept(self, callback: 'u', identifier: 't', timeout: 'a{sv}') -> 'u':
+        if callback == 6:
+            assert identifier == 21 and not timeout
+            asyncio.create_task(self.low_channel('OnHandleIncomingConnection', 'ta{sv}', [21], 21, 0x85, socket.SOCK_SEQPACKET))
+            return 0
         assert callback == 5 and identifier == 13 and not timeout
         self.accepts += 1
         if self.accepts == 1:
@@ -1014,9 +1065,142 @@ class FlossSockets(ServiceInterface):
 
     @method()
     def Close(self, callback: 'u', identifier: 't') -> 'u':
+        if callback == 6:
+            assert identifier in (21, 22)
+            return 0
         assert identifier == 13
         asyncio.create_task(self.tell('OnIncomingSocketClosed', 'tu', [13, 0]))
         return 0
+
+
+def floss_uuid(uuid):
+    return v('ay', bytes.fromhex(uuid.replace('-', '')))
+
+
+class FlossInstances:
+    """The device of BlueZInstances."""
+    def __init__(self, floss):
+        self.floss, self.reads, self.writes, self.registered, self.described = floss, 0, 0, False, True
+
+    def services(self):
+        def descriptor(uuid, handle):
+            return {'uuid': floss_uuid(f'0000{uuid}-0000-1000-8000-00805f9b34fb'), 'instance_id': v('i', handle), 'permissions': v('i', 0)}
+        def characteristic(handle, properties, descriptors):
+            return {'uuid': floss_uuid(CHAR_UUID), 'instance_id': v('i', handle), 'properties': v('i', properties), 'permissions': v('i', 0),
+                    'key_size': v('i', 16), 'write_type': v('u', 2), 'descriptors': v('aa{sv}', descriptors)}
+        def service(uuid, handle, kind, characteristics, included):
+            return {'uuid': floss_uuid(uuid), 'instance_id': v('i', handle), 'service_type': v('i', kind),
+                    'characteristics': v('aa{sv}', characteristics), 'included_services': v('aa{sv}', included)}
+        battery = service('0000180f-0000-1000-8000-00805f9b34fb', 32, 1, [], [])
+        descriptors = ([descriptor('2901', 4)] if self.described else []) + [descriptor('2902', 5)]
+        return [service(INSTANCES_UUID, 1, 0, [characteristic(2, 0x12, descriptors), characteristic(6, 0x0E, [])], [battery]),
+                service(INSTANCES_UUID, 16, 0, [], []), battery]
+
+    def read(self, handle):
+        if handle == 2:
+            return [0, handle, bytes([1, 2, 3])]
+        assert handle == 6
+        self.reads += 1
+        return [8 if self.reads == 1 else 0x81, handle, b'']
+
+    def register(self, handle, enabled):
+        assert handle == 2 and enabled != self.registered
+        self.registered = enabled
+
+    def configure(self, address, handle, value):
+        assert address == INSTANCES_ADDRESS and handle == 5 and value == bytes([self.registered, 0])
+
+    def write(self, handle, mode, value):
+        # As BlueZInstances.written has it.
+        assert handle == 6
+        if mode == 1:
+            assert value == bytes([self.writes])
+            self.writes += 1
+            return
+        assert mode == 2
+        self.floss.emit('BluetoothGattCallback', 'OnCharacteristicWrite', 'sui', [INSTANCES_ADDRESS, 0, handle])
+        if value == bytes([0xFE]):
+            self.floss.emit('BluetoothGattCallback', 'OnNotify', 'siay', [INSTANCES_ADDRESS, 2, bytes([5, 6])])
+        else:
+            assert value == bytes([0xFF])
+            self.described = False
+            self.floss.emit('BluetoothGattCallback', 'OnServiceChanged', 's', [INSTANCES_ADDRESS])
+
+
+class FlossCentral:
+    """What BlueZCentral asks of the program, and what Floss leaves to the program itself."""
+    def __init__(self, floss):
+        self.floss, self.responses, self.values, self.request = floss, asyncio.Queue(), asyncio.Queue(), 100
+
+    def takes(self, service):
+        uuid, kind = service['uuid'].value, service['service_type'].value
+        included = [(one['uuid'].value, one['instance_id'].value) for one in service['included_services'].value]
+        if uuid == floss_uuid('0000180f-0000-1000-8000-00805f9b34fb').value:
+            assert kind == 1 and not included
+            service['instance_id'] = v('i', 100)
+        elif uuid == floss_uuid(INSTANCES_UUID).value:
+            assert kind == 0 and included == [(floss_uuid('0000180f-0000-1000-8000-00805f9b34fb').value, 100)], included
+            service['instance_id'] = v('i', 101)
+            handle, seen = 102, []
+            for characteristic in service['characteristics'].value:
+                seen.append((characteristic['properties'].value, characteristic['permissions'].value, len(characteristic['descriptors'].value)))
+                for attribute in [characteristic, *characteristic['descriptors'].value]:
+                    attribute['instance_id'] = v('i', handle)
+                    handle += 1
+            assert seen == [(0x1A, 0x11, 2), (0x20, 0, 1), (0x0A, 0x42, 0)], seen
+            asyncio.create_task(self.run())
+        else:
+            return False
+        self.floss.emit('BluetoothGattServerCallback', 'OnServiceAdded', 'ua{sv}', [0, service])
+        return True
+
+    async def tell(self, member, signature, body):
+        self.floss.emit('BluetoothGattServerCallback', member, signature, body)
+
+    async def answered(self, member, signature, body):
+        self.request += 1
+        await self.tell(member, signature, [ADDRESS, self.request, *body])
+        request, status, offset, data = await asyncio.wait_for(self.responses.get(), 5)
+        assert request == self.request
+        return status, offset, data
+
+    def read(self, handle, offset=0, kind='Characteristic'):
+        return self.answered(f'On{kind}ReadRequest', 'siibi', [offset, offset > 0, handle])
+
+    def write(self, handle, value, offset=0, prepared=False, kind='Characteristic'):
+        return self.answered(f'On{kind}WriteRequest', 'siiibbiay', [offset, len(value), prepared, True, handle, bytes(value)])
+
+    async def run(self):
+        await asyncio.sleep(.15)
+        one, name, first, two, second = 102, 103, 104, 105, 106
+        await self.tell('OnServerConnectionState', 'ibs', [2, True, ADDRESS])
+        await asyncio.sleep(.05)
+        await self.tell('OnMtuChanged', 'si', [ADDRESS, 100])
+        await asyncio.sleep(.05)
+        assert await self.read(one, 1) == (0, 1, bytes([2, 3]))
+        assert await self.read(name, kind='Descriptor') == (0, 0, b'Rate')
+        assert (await self.read(two))[0] == 2
+        # Parts are given back, and written together or not at all.
+        assert await self.write(one, [9], prepared=True) == (0, 0, bytes([9]))
+        assert (await self.answered('OnExecuteWrite', 'sib', [False]))[0] == 0
+        assert (await self.write(one, [9], 1, prepared=True))[0] == 0
+        assert (await self.answered('OnExecuteWrite', 'sib', [True]))[0] == 7
+        assert (await self.write(one, [4], prepared=True))[0] == 0
+        assert (await self.answered('OnExecuteWrite', 'sib', [True]))[0] == 0
+        assert (await self.write(one, [1], 1))[0] == 7
+        assert (await self.write(one, [5]))[0] == 0x82
+        assert (await self.write(name, [1], kind='Descriptor'))[0] == 3
+        # What each central wants is told of it.
+        assert (await self.write(second, [1, 0], kind='Descriptor'))[0] == 0xFD
+        assert (await self.write(first, [1], kind='Descriptor'))[0] == 13
+        assert (await self.write(first, [1, 0], kind='Descriptor'))[0] == 0
+        assert await self.read(first, kind='Descriptor') == (0, 0, bytes([1, 0]))
+        assert await asyncio.wait_for(self.values.get(), 5) == (one, False, bytes(range(97)))
+        assert (await self.write(first, [0, 0], kind='Descriptor'))[0] == 0
+        assert (await self.write(second, [2, 0], kind='Descriptor'))[0] == 0
+        assert await asyncio.wait_for(self.values.get(), 5) == (two, True, bytes([1]))
+        await asyncio.sleep(.2)
+        await self.tell('OnServerConnectionState', 'ibs', [2, False, ADDRESS])
 
 
 class Floss(ServiceInterface):
@@ -1026,6 +1210,8 @@ class Floss(ServiceInterface):
         self.sender = None
         self.callback = None
         self.value = bytes([1, 2, 3])
+        self.instances = FlossInstances(self)
+        self.central = FlossCentral(self)
         bus.add_message_handler(self.track)
 
     def track(self, message):
@@ -1093,22 +1279,48 @@ class Floss(ServiceInterface):
 
     @method()
     def DiscoverServices(self, client: 'i', address: 's'):
+        if address == INSTANCES_ADDRESS:
+            self.emit('BluetoothGattCallback', 'OnSearchComplete', 'saa{sv}u', [address, self.instances.services(), 0])
+            return
         characteristic = {'uuid': v('ay', bytes.fromhex(CHAR_UUID.replace('-', ''))), 'instance_id': v('i', 2), 'properties': v('i', 30), 'descriptors': v('aa{sv}', [])}
         service = {'uuid': v('ay', bytes.fromhex(UUID.replace('-', ''))), 'characteristics': v('aa{sv}', [characteristic])}
         self.emit('BluetoothGattCallback', 'OnSearchComplete', 'saa{sv}u', [address, [service], 0])
 
     @method()
     def ReadCharacteristic(self, client: 'i', address: 's', handle: 'i', auth: 'i'):
+        if address == INSTANCES_ADDRESS:
+            self.emit('BluetoothGattCallback', 'OnCharacteristicRead', 'suiay', [address, *self.instances.read(handle)])
+            return
         self.emit('BluetoothGattCallback', 'OnCharacteristicRead', 'suiay', [address, 0, handle, self.value])
 
     @method()
+    def ReadDescriptor(self, client: 'i', address: 's', handle: 'i', auth: 'i'):
+        assert address == INSTANCES_ADDRESS and handle == 4
+        self.emit('BluetoothGattCallback', 'OnDescriptorRead', 'suiay', [address, 0, handle, b'Name'])
+
+    @method()
+    def WriteDescriptor(self, client: 'i', address: 's', handle: 'i', auth: 'i', value: 'ay'):
+        self.instances.configure(address, handle, value)
+        self.emit('BluetoothGattCallback', 'OnDescriptorWrite', 'sui', [address, 0, handle])
+
+    @method()
+    def ReadRemoteRssi(self, client: 'i', address: 's'):
+        self.emit('BluetoothGattCallback', 'OnReadRemoteRssi', 'siu', [address, -47, 0])
+
+    @method()
     def WriteCharacteristic(self, client: 'i', address: 's', handle: 'i', mode: 'u', auth: 'i', value: 'ay') -> 'u':
+        if address == INSTANCES_ADDRESS:
+            self.instances.write(handle, mode, value)
+            return 0
         self.value = value
         self.emit('BluetoothGattCallback', 'OnCharacteristicWrite', 'sui', [address, 0, handle])
         return 0
 
     @method()
     def RegisterForNotification(self, client: 'i', address: 's', handle: 'i', enabled: 'b'):
+        if address == INSTANCES_ADDRESS:
+            self.instances.register(handle, enabled)
+            return
         if enabled:
             self.emit('BluetoothGattCallback', 'OnNotify', 'siay', [address, handle, self.value])
 
@@ -1119,6 +1331,8 @@ class Floss(ServiceInterface):
 
     @method()
     def AddService(self, server: 'i', service: 'a{sv}'):
+        if self.central.takes(service):
+            return
         for i, char in enumerate(service['characteristics'].value):
             char['instance_id'] = v('i', i + 10)
             for descriptor in char['descriptors'].value:
@@ -1132,14 +1346,28 @@ class Floss(ServiceInterface):
         asyncio.create_task(remote())
 
     @method()
-    def SendResponse(self, server: 'i', address: 's', request: 'i', status: 'u', offset: 'i', data: 'ay'):
+    def SendResponse(self, server: 'i', address: 's', request: 'i', status: 'u', offset: 'i', data: 'ay') -> 'b':
+        if request >= 100:
+            self.central.responses.put_nowait((request, status, offset, data))
+            return True
         assert status == 0
         if request == 1:
             assert data == bytes([7, 8])
+        return True
 
     @method()
-    def ServerSendNotification(self, server: 'i', address: 's', handle: 'i', confirm: 'b', data: 'ay'):
-        assert handle == 10 and data == bytes([8, 9])
+    def SendNotification(self, server: 'i', address: 's', handle: 'i', confirm: 'b', data: 'ay') -> 'b':
+        if handle >= 100:
+            self.central.values.put_nowait((handle, confirm, data))
+        else:
+            assert handle == 10 and data == bytes([8, 9])
+        self.emit('BluetoothGattServerCallback', 'OnNotificationSent', 'su', [address, 0])
+        return True
+
+    @method()
+    def RemoveService(self, server: 'i', handle: 'i'):
+        assert handle == 101
+        self.emit('BluetoothGattServerCallback', 'OnServiceRemoved', 'ui', [0, handle])
 
     @method()
     def ClearServices(self, server: 'i'):

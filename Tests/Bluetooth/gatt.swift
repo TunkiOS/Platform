@@ -86,6 +86,7 @@ func testGATT() {
     testServer(script, provider.callbacks, provider)
     testChannels(script, provider.callbacks)
     testStream()
+    testLongWrites()
     for task in provider.shutdown() { _ = bounded { await task.value } }
 
     // A transport of the old kind.
@@ -394,5 +395,23 @@ private func testStream() {
     close(stream)
     check(recv(packets, &buffer, 1000, 0) <= 0, "closing the stream closes the channel")
     close(packets)
+}
+
+private func testLongWrites() {
+    func result(_ parts: [(UInt64, Int, [UInt8])]) -> String {
+        switch joined(parts.map { PreparedPart(attribute: $0.0, offset: $0.1, value: $0.2) }) {
+        case .success(let values): values.map { "\($0.0) \($0.1)" }.joined(separator: ", ")
+        case .failure(let error): "error \(error.code ?? 0)"
+        }
+    }
+    check(result([]) == "", "no parts")
+    check(result([(1, 0, [1, 2]), (2, 0, [9]), (1, 2, [3])]) == "1 [1, 2, 3], 2 [9]", "each attribute's are put together")
+    check(result([(1, 0, [1, 2, 3]), (1, 1, [7])]) == "1 [1, 7, 3]", "a later one replaces what it covers")
+    check(result([(1, 0, [1, 2]), (1, 1, [7, 8, 9])]) == "1 [1, 7, 8, 9]", "and may go on after it")
+    check(result([(1, 1, [1])]) == "error 7" && result([(1, 0, [1]), (1, 2, [1])]) == "error 7", "nothing may be missing")
+    check(result([(1, -1, [1])]) == "error 7", "nor lie before the start")
+    let half = [UInt8](repeating: 0, count: 256)
+    check(result([(1, 0, half), (1, 256, half), (1, 512, [])]).hasPrefix("1 ["), "the longest value")
+    check(result([(1, 0, half), (1, 256, half), (1, 512, [1])]) == "error 13", "a longer one")
 }
 #endif

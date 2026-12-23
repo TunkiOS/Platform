@@ -143,7 +143,7 @@ actor FlossClassicTransport: ClassicTransport {
             DBusInterfaceImplementation(name: DBusInterface(rawValue: "\(Self.service).\(name)")!, methods: methods.map { name, signature in
                 method(name, signature) { call in
                     guard call.sender == owner, case .enqueued = queue.yield(Told(name: name, arguments: call.arguments)) else {
-                        if let descriptor = stream(call.arguments.last)?.descriptor { close(descriptor) }
+                        if let descriptor = flossStream(call.arguments.last)?.descriptor { close(descriptor) }
                         throw ServiceError.unavailable
                     }
                     return []
@@ -190,14 +190,14 @@ actor FlossClassicTransport: ClassicTransport {
         case "OnIncomingSocketReady": await ready(arguments)
         case "OnIncomingSocketClosed": if let socket = number(0) { ended.insert(UInt64(socket)); listeners[UInt64(socket)] = nil }
         case "OnHandleIncomingConnection":
-            guard let socket = number(0), let accepted = stream(arguments.last) else { return }
+            guard let socket = number(0), let accepted = flossStream(arguments.last) else { return }
             guard let listened = listeners[UInt64(socket)]?.number else { close(accepted.descriptor); return }
             var stream = accepted
             stream.number = listened
             callbacks.event(.accepted(stream))
         case "OnOutgoingConnectionResult":
             guard let socket = number(0) else { return }
-            let opened = stream(arguments.last)
+            let opened = flossStream(arguments.last)
             guard openers > 0 else {
                 if let opened { close(opened.descriptor) }
                 return
@@ -457,7 +457,7 @@ actor FlossClassicTransport: ClassicTransport {
         guard kind == .rfcomm else { throw ServiceError.unavailable }
         // Without a record, which `publish` makes: 4. Encryption and authentication: 3.
         let flags: Int32 = 4 | (encrypted ? 3 : 0)
-        let socket = try socket(try await sockets("ListenUsingRfcomm", [option(number == 0 ? nil : .int32(Int32(number))), option(nil), option(nil), option(.int32(flags))]))
+        let socket = try socket(try await sockets("ListenUsingRfcomm", [flossOption(number == 0 ? nil : .int32(Int32(number))), flossOption(nil), flossOption(nil), flossOption(.int32(flags))]))
         // Its number may have been told already.
         if listeners[socket] == nil { listeners[socket] = Listener() }
         do {
@@ -472,9 +472,9 @@ actor FlossClassicTransport: ClassicTransport {
     /// A socket listens, or its last wait for a channel is over: either way it is to accept again.
     private func ready(_ arguments: [Argument]) async {
         guard arguments.count == 2, let properties = arguments.first?.properties, let id = properties["id"]?.integer, arguments[1].integer == 0, !ended.contains(UInt64(id)),
-              let number = properties["channel"].flatMap(value)?.integer, (1...30).contains(number) else { return }
+              let number = properties["channel"].flatMap(flossValue)?.integer, (1...30).contains(number) else { return }
         listeners[UInt64(id), default: Listener()].number = UInt16(number)
-        _ = try? await sockets("Accept", [.uint64(UInt64(id)), option(nil)])
+        _ = try? await sockets("Accept", [.uint64(UInt64(id)), flossOption(nil)])
     }
     func stopListening(_ kind: ClassicProtocol, _ number: UInt16) async throws {
         guard kind == .rfcomm, let socket = listeners.first(where: { $0.value.number == number })?.key else { throw ServiceError.invalid }
@@ -492,8 +492,8 @@ private extension UInt16 {
 }
 
 /// A value that may be absent, as Floss writes it.
-private func option(_ value: Argument?) -> Argument { .properties(value.map { ["optional_value": $0] } ?? [:]) }
-private func value(_ option: Argument) -> Argument? { option.properties["optional_value"] }
+func flossOption(_ value: Argument?) -> Argument { .properties(value.map { ["optional_value": $0] } ?? [:]) }
+func flossValue(_ option: Argument) -> Argument? { option.properties["optional_value"] }
 
 /// What the records of every kind begin with, which is all there is of most.
 private func header(_ record: Argument) -> [String: Argument] {
@@ -516,10 +516,10 @@ private func record(_ header: [String: Argument], _ service: String) -> [UInt8]?
 }
 
 /// The channel in a socket's description, which may be in an option. Its descriptor is the program's.
-private func stream(_ argument: Argument?) -> ClassicStream? {
+func flossStream(_ argument: Argument?) -> ClassicStream? {
     guard let argument else { return nil }
-    let properties = (value(argument) ?? argument).properties
-    guard case .fileDescriptor(let descriptor)? = properties["fd"].flatMap(value) else { return nil }
+    let properties = (flossValue(argument) ?? argument).properties
+    guard case .fileDescriptor(let descriptor)? = properties["fd"].flatMap(flossValue) else { return nil }
     guard let device = properties["remote_device"]?.properties["address"]?.text else { close(descriptor.rawValue); return nil }
     func size(_ name: String) -> UInt16 { UInt16(clamping: max(0, properties[name]?.integer ?? 0)) }
     return ClassicStream(device: device.uppercased(), protocol: .rfcomm, number: size("port"), descriptor: descriptor.rawValue,
