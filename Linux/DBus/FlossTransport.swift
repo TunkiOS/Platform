@@ -9,15 +9,15 @@ actor FlossTransport: BLETransport {
     private static let manager = Endpoint("org.chromium.bluetooth.Manager", DBusObjectPath(rawValue: "/org/chromium/bluetooth/Manager")!, "org.chromium.bluetooth.Manager")
     private static let service = "org.chromium.bluetooth"
     private static let gattInterface = "org.chromium.bluetooth.BluetoothGatt"
-    private static let callbackPath = DBusObjectPath(rawValue: "/org/tunki/pal/floss")!
-    private let callbacks: BLECallbacks
+    static let callbackPath = DBusObjectPath(rawValue: "/org/tunki/pal/floss")!
+    let callbacks: BLECallbacks
     private var connection: DBusConnection?
     private var connecting = false
     private var endpoint: Endpoint?
     private var owner: DBusBusName?
-    private var adapter: Int32?
-    private var client: Int32?
-    private var server: Int32?
+    private(set) var adapter: Int32?
+    private(set) var client: Int32?
+    private(set) var server: Int32?
     private var scannerCallback: UInt32?
     private var scanner: UInt8?
     private var advertiserCallback: UInt32?
@@ -26,9 +26,9 @@ actor FlossTransport: BLETransport {
     private var duplicates = false
     private var seen: Set<String> = []
     private var scanning = false
-    private var connected: Set<String> = []
+    private(set) var connected: Set<String> = []
     private var mtus: [String: Int] = [:]
-    private var discovered: [String: [[String: Argument]]] = [:]
+    private(set) var discovered: [String: [[String: Argument]]] = [:]
     private var local: [Int32: BLECharacteristic] = [:]
     private var descriptors: [Int32: BLECharacteristic] = [:]
     private var subscriptions: [String: [String: UInt16]] = [:]
@@ -37,6 +37,8 @@ actor FlossTransport: BLETransport {
         var reply: [Argument]?
     }
     private var waits: [String: Waiter] = [:]
+    /// Attribute instances and channels.
+    var gatt = FlossGATT()
     init(callbacks: BLECallbacks) { self.callbacks = callbacks }
 
     static func enabled() async -> Bool? {
@@ -70,7 +72,7 @@ actor FlossTransport: BLETransport {
         } catch let error as DBusError where error.name == .accessDenied { await reset(); return .unauthorized }
         catch { await reset(); return .unknown }
     }
-    private func bus() async throws -> DBusConnection {
+    func bus() async throws -> DBusConnection {
         while connecting { try await Task.sleep(for: .milliseconds(15)) }
         try Task.checkCancellation()
         connecting = true
@@ -99,47 +101,53 @@ actor FlossTransport: BLETransport {
         local.removeAll(); descriptors.removeAll(); subscriptions.removeAll()
         for address in connected { callbacks.event(.disconnected(address)) }
         connected.removeAll()
+        resetInstances()
     }
     private func exportCallbacks(_ connection: DBusConnection, _ owner: DBusBusName) async {
         let specs: [(String, [(String, String)])] = [
             ("ScannerCallback", [("OnScannerRegistered", "ayyu"), ("OnScanResult", "a{sv}"), ("OnAdvertisementFound", "ya{sv}"), ("OnAdvertisementLost", "ya{sv}")]),
             ("BluetoothGattCallback", [("OnClientRegistered", "ui"), ("OnClientConnectionState", "uibs"), ("OnSearchComplete", "saa{sv}u"), ("OnCharacteristicRead", "suiay"), ("OnCharacteristicWrite", "sui"), ("OnDescriptorRead", "suiay"), ("OnDescriptorWrite", "sui"), ("OnNotify", "siay"), ("OnConfigureMtu", "siu"), ("OnServiceChanged", "s"), ("OnPhyUpdate", "suuu"), ("OnPhyRead", "suuu"), ("OnExecuteWrite", "su"), ("OnReadRemoteRssi", "siu"), ("OnConnectionUpdated", "siiiu")]),
             ("BluetoothGattServerCallback", [("OnServerRegistered", "ui"), ("OnServerConnectionState", "ibs"), ("OnServiceAdded", "ua{sv}"), ("OnServiceRemoved", "ui"), ("OnCharacteristicReadRequest", "siibi"), ("OnDescriptorReadRequest", "siibi"), ("OnCharacteristicWriteRequest", "siiibbiay"), ("OnDescriptorWriteRequest", "siiibbiay"), ("OnExecuteWrite", "sib"), ("OnNotificationSent", "su"), ("OnMtuChanged", "si"), ("OnPhyUpdate", "suuu"), ("OnPhyRead", "suuu"), ("OnConnectionUpdated", "siiiu")]),
-            ("AdvertisingSetCallback", [("OnAdvertisingSetStarted", "iiiu"), ("OnAdvertisingSetStopped", "i"), ("OnOwnAddressRead", "iis"), ("OnAdvertisingEnabled", "ibu"), ("OnAdvertisingDataSet", "iu"), ("OnScanResponseDataSet", "iu"), ("OnAdvertisingParametersUpdated", "iiu"), ("OnPeriodicAdvertisingParametersUpdated", "iu"), ("OnPeriodicAdvertisingDataSet", "iu"), ("OnPeriodicAdvertisingEnabled", "ibu")])
+            ("AdvertisingSetCallback", [("OnAdvertisingSetStarted", "iiiu"), ("OnAdvertisingSetStopped", "i"), ("OnOwnAddressRead", "iis"), ("OnAdvertisingEnabled", "ibu"), ("OnAdvertisingDataSet", "iu"), ("OnScanResponseDataSet", "iu"), ("OnAdvertisingParametersUpdated", "iiu"), ("OnPeriodicAdvertisingParametersUpdated", "iu"), ("OnPeriodicAdvertisingDataSet", "iu"), ("OnPeriodicAdvertisingEnabled", "ibu")]),
+            ("SocketManagerCallback", [("OnIncomingSocketReady", "a{sv}u"), ("OnIncomingSocketClosed", "tu"), ("OnHandleIncomingConnection", "ta{sv}"), ("OnOutgoingConnectionResult", "tua{sv}")])
         ]
         let interfaces = specs.map { name, callbacks in
             DBusInterfaceImplementation(name: DBusInterface(rawValue: "org.chromium.bluetooth.\(name)")!, methods: callbacks.map { name, signature in
                 method(name, signature) { [weak self] call in
-                    guard call.sender == owner else { throw ServiceError.unavailable }
-                    await self?.receive(name, call.arguments)
+                    guard call.sender == owner, let self else {
+                        if let descriptor = flossStream(call.arguments.last)?.descriptor { close(descriptor) }
+                        throw ServiceError.unavailable
+                    }
+                    await self.receive(name, call.arguments)
                     return []
                 }
             })
         }
         await connection.export(DBusExportedObject(interfaces), at: Self.callbackPath)
     }
-    private func call(_ name: String, _ args: [Argument]) async throws -> [Argument] {
+    func call(_ name: String, _ args: [Argument]) async throws -> [Argument] {
         guard let connection, let endpoint else { throw ServiceError.unavailable }
         return try await endpoint.call(connection, name, args)
     }
     /// Reserve each callback key before making the D-Bus call; reject concurrent
     /// requests that the daemon's callback format cannot disambiguate.
-    private func request(_ key: String, _ name: String, _ args: [Argument], predicate: @escaping @Sendable ([Argument]) -> Bool = { _ in true }, timeout: Duration = .seconds(3), checkReply: Bool = false) async throws -> [Argument] {
+    func request(_ key: String, _ name: String, _ args: [Argument], predicate: @escaping @Sendable ([Argument]) -> Bool = { _ in true }, timeout: Duration = .seconds(3), checkReply: Bool = false,
+                 refused: ([Argument]) -> Bool = { _ in false }, retires: Bool = true) async throws -> [Argument] {
         guard waits[key] == nil else { throw ServiceError.unavailable }
         waits[key] = Waiter(predicate: predicate)
         defer { waits[key] = nil }
         let reply = try await call(name, args)
-        if checkReply, reply.first?.integer != 0 { throw ServiceError.unavailable }
+        if checkReply && reply.first?.integer != 0 || refused(reply) { throw ServiceError.unavailable }
         let deadline = ContinuousClock.now + timeout
         while ContinuousClock.now < deadline {
-            if Task.isCancelled { await reset(); throw CancellationError() }
+            if Task.isCancelled { if retires { await reset() }; throw CancellationError() }
             guard let waiter = waits[key] else { throw ServiceError.unavailable }
             if let result = waiter.reply { return result }
             try await Task.sleep(for: .milliseconds(15))
         }
         // A later callback cannot be safely assigned to a new request for the
         // same handle. Retire this connection and its native registrations.
-        await reset()
+        if retires { await reset() }
         throw ServiceError.timedOut
     }
     private func receive(_ name: String, _ args: [Argument]) async {
@@ -158,14 +166,30 @@ actor FlossTransport: BLETransport {
             if args[2].boolean == true, args[0].integer == 0 { connected.insert(address) }
             else if connected.remove(address) != nil { discovered[address] = nil; mtus[address] = nil; callbacks.event(.disconnected(address)) }
         case "OnConfigureMtu":
-            if args.count == 3, args[2].integer == 0, let address = args[0].text, let mtu = args[1].integer { mtus[address] = mtu }
-        case "OnServiceChanged": if let address = args.first?.text { discovered[address] = nil }
+            if args.count == 3, args[2].integer == 0, let address = args[0].text, let mtu = args[1].integer { mtus[address] = mtu; callbacks.event(.mtu(address, mtu)) }
+        case "OnServiceChanged": if let address = args.first?.text {
+            discovered[address] = nil
+            callbacks.gatt.event(.invalidated(address))
+        }
         case "OnNotify":
             guard args.count == 3, let address = args[0].text, let handle = args[1].integer,
                   let characteristic = remoteCharacteristic(address, handle: handle), let uuid = characteristic["uuid"].flatMap(flossUUID) else { return }
             callbacks.event(.notification(address, uuid, args[2].byteValues))
+            callbacks.gatt.event(.value(address, String(handle), args[2].byteValues))
         case "OnServerConnectionState":
-            if args.count == 3, args[1].boolean == false, let address = args[2].text { subscriptions[address] = nil; callbacks.event(.centralDisconnected(address)) }
+            guard args.count == 3, let address = args[2].text else { return }
+            if args[1].boolean == false { subscriptions[address] = nil; callbacks.event(.centralDisconnected(address)) }
+            instanceCentral(address, connected: args[1].boolean == true)
+        case "OnMtuChanged": if args.count == 2, let address = args[0].text, let mtu = args[1].integer { instanceMTU(address, mtu) }
+        case "OnCharacteristicReadRequest", "OnDescriptorReadRequest", "OnCharacteristicWriteRequest", "OnDescriptorWriteRequest", "OnExecuteWrite":
+            if !instanceRequest(name, args) { await serverRequest(name, args) }
+        case "OnIncomingSocketReady", "OnIncomingSocketClosed", "OnHandleIncomingConnection", "OnOutgoingConnectionResult": socketEvent(name, args)
+        default: break
+        }
+    }
+    /// The same for what was published by UUID.
+    private func serverRequest(_ name: String, _ args: [Argument]) async {
+        switch name {
         case "OnCharacteristicReadRequest", "OnDescriptorReadRequest": await serverRead(name, args)
         case "OnCharacteristicWriteRequest", "OnDescriptorWriteRequest": await serverWrite(name, args)
         case "OnExecuteWrite":
@@ -182,7 +206,7 @@ actor FlossTransport: BLETransport {
         guard result.count == 2, result[0].integer == 0, let id = result[1].integer else { throw ServiceError.unavailable }
         client = Int32(clamping: id); return client!
     }
-    private func serverID() async throws -> Int32 {
+    func serverID() async throws -> Int32 {
         _ = try await bus()
         if let server { return server }
         let result = try await request("OnServerRegistered", "RegisterServer", [.string(UUID().uuidString.lowercased()), .objectPath(Self.callbackPath), .boolean(false)])
@@ -219,7 +243,7 @@ actor FlossTransport: BLETransport {
         _ = try? await call("ConfigureMtu", [.int32(id), .string(address), .int32(517)])
     }
     func disconnect(_ address: String) async { if let client { _ = try? await call("ClientDisconnect", [.int32(client), .string(address)]) } }
-    func maximumWriteLength(_ address: String) async -> Int { connected.contains(address) ? max(0, (mtus[address] ?? 23) - 3) : 0 }
+    func maximumWriteLength(_ address: String) async -> Int { connected.contains(address) ? max(0, (mtus[address] ?? 23) - 3) : max(0, (gatt.centrals[address]?.mtu ?? 3) - 3) }
     func services(_ address: String) async throws -> [String] {
         let id = try await clientID()
         let result = try await request("OnSearchComplete:\(address)", "DiscoverServices", [.int32(id), .string(address)], predicate: { $0.first?.text == address }, timeout: .seconds(20))
@@ -343,7 +367,7 @@ actor FlossTransport: BLETransport {
     func notify(_ uuid: String, _ value: [UInt8]) async throws {
         guard let server, let handle = local.first(where: { $0.value.uuid == uuid })?.key else { throw ServiceError.invalid }
         for (address, subscribed) in subscriptions {
-            if let flags = subscribed[uuid], flags != 0 { _ = try await call("ServerSendNotification", [.int32(server), .string(address), .int32(handle), .boolean(flags & 2 != 0), .bytes(value)]) }
+            if let flags = subscribed[uuid], flags != 0 { _ = try await call("SendNotification", [.int32(server), .string(address), .int32(handle), .boolean(flags & 2 != 0), .bytes(value)]) }
         }
     }
     // Floss registrations are owned by the unique bus connection. Disconnect
@@ -364,7 +388,7 @@ func flossUUIDArgument(_ uuid: String) throws -> Argument {
     var value = uuid.uuid
     return .bytes(withUnsafeBytes(of: &value) { Array($0) })
 }
-private func flossArray(_ signature: String, _ values: [Argument]) -> Argument { .array(.init(type: DBusSignature(rawValue: signature)!.first!, values)!) }
+func flossArray(_ signature: String, _ values: [Argument]) -> Argument { .array(.init(type: DBusSignature(rawValue: signature)!.first!, values)!) }
 private func flossService(_ service: BLEService) throws -> Argument {
     let characteristics = try service.characteristics.map { characteristic -> Argument in
         let flags = characteristic.properties
