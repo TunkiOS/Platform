@@ -287,13 +287,13 @@ central. Floss exports raw advertisement data and per-peer subscription
 information through the CCCD. Floss advertises the existing adapter name and
 rejects a different requested name. The UUID-only PAL cannot resolve duplicate
 characteristic UUIDs on a device; ambiguous operations fail. Long server reads
-support offsets, and prepared/offset writes return errors because the PAL
-has no transaction/offset contract. These are stack/ABI limitations to check
+support offsets, and prepared/offset writes return errors because the UUID-only
+calls have no transaction/offset contract. These are stack/ABI limitations to check
 as part of hardware validation.
 
-With BlueZ the table also has `gattClient`, `gattServer` and `l2cap`, which tell
-attributes of one UUID apart and answer servers' requests later. With Floss
-they are null for now. Limits that follow from BlueZ's D-Bus interface:
+The table also has `gattClient`, `gattServer` and `l2cap`, which tell attributes
+of one UUID apart and answer servers' requests later. Limits that follow from
+BlueZ's D-Bus interface:
 
 - A connection's signal strength is known only while a scan sees the device,
   and is 127 otherwise.
@@ -311,6 +311,19 @@ they are null for now. Limits that follow from BlueZ's D-Bus interface:
   0x9F, and errors from a device are as exact as BlueZ's names for them.
 - LE channels are the kernel's Bluetooth sockets, joined to a local socket pair
   that makes their packets a stream of bytes.
+
+And from Floss's:
+
+- Reads fetch the whole value, of which the part from the offset is given. A
+  write that begins after a value's start is unsupported.
+- Notifications are turned on by writing the characteristic's configuration
+  descriptor, so one without it can't have them.
+- A server's ATT error that Floss has no name for reaches the central as
+  "unlikely error", among them those from 0x93 to 0xFC.
+- Floss has no permission for an authorization. The program is asked about each
+  request and can refuse it.
+- A channel to a device that isn't paired is opened without requiring
+  encryption, as requiring it would begin a pairing.
 
 Classic Bluetooth uses BlueZ for the controller, devices, inquiry, pairing and
 published records, and the kernel's Bluetooth sockets for channels and for
