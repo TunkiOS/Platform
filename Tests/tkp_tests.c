@@ -259,6 +259,9 @@ int main(void) {
     /* Bluetooth and Wi-Fi tables, when present, name their version. */
     const TKPBluetoothInterface *bluetooth = platform->extension(kTKPBluetoothExtension, kTKPBluetoothVersion);
     CHECK(!bluetooth || bluetooth->version == kTKPBluetoothVersion);
+    if (bluetooth && bluetooth->size >= offsetof(TKPBluetoothInterface, classic) + sizeof bluetooth->classic && bluetooth->classic) {
+        CHECK(bluetooth->classic->size >= sizeof bluetooth->classic->size && bluetooth->classic->setHandler);
+    }
     const TKPWiFiInterface *wifi = platform->extension(kTKPWiFiExtension, kTKPWiFiVersion);
     CHECK(!wifi || wifi->version == kTKPWiFiVersion);
     const TKPMIDIInterface *midi = platform->extension(kTKPMIDIExtension, kTKPMIDIVersion);
