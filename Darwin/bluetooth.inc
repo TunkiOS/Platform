@@ -369,6 +369,8 @@ static TKPStatus bluetooth_publish(const TKPGATTService *services, size_t count)
 static TKPStatus bluetooth_publish_async(uint64_t token, const TKPGATTService *services, size_t count) { return native_publish(token, services, count); }
 static void bluetooth_stop_advertising(void) { if (bluetooth_native) native_send(CFSTR("stopAdvertising"), NULL, NativeIgnore, 0, NULL, NULL, false); }
 
+#include "bluetooth_classic.inc"
+
 static const TKPBluetoothInterface darwin_bluetooth = {
     .size = sizeof(TKPBluetoothInterface), .version = kTKPBluetoothVersion,
     .setHandler = bluetooth_set_handler, .state = bluetooth_state,
@@ -381,4 +383,5 @@ static const TKPBluetoothInterface darwin_bluetooth = {
     .unpublishServices = native_unpublish, .startAdvertising = native_advertise, .stopAdvertising = bluetooth_stop_advertising,
     .notify = native_notify, .publishServicesAsync = bluetooth_publish_async,
     .gattClient = &darwin_gatt_client, .gattServer = &darwin_gatt_server, .l2cap = &darwin_l2cap,
+    .classic = &darwin_classic,
 };
