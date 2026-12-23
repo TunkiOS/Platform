@@ -285,14 +285,12 @@ public func installBluetooth(_ core: UnsafePointer<TKPInterface>, preferFloss: B
     if bluetooth == nil { bluetooth = BluetoothProvider(core, preferFloss: preferFloss) }
     if bluetoothTable == nil {
         installGATT(bluetooth.gatt)
-        // Floss has no attribute instances yet, and a program that finds these tables uses nothing else.
-        let instances = !preferFloss || bounded { await FlossTransport.enabled() } == false
-        bluetoothTable = makeBluetoothTable(classic: installClassic(core, preferFloss: preferFloss), instances: instances)
+        bluetoothTable = makeBluetoothTable(classic: installClassic(core, preferFloss: preferFloss))
     }
     return bluetoothTable
 }
 private var bluetoothTable: UnsafePointer<TKPBluetoothInterface>!
-private func makeBluetoothTable(classic: UnsafePointer<TKPBluetoothClassicInterface>, instances: Bool) -> UnsafePointer<TKPBluetoothInterface> {
+private func makeBluetoothTable(classic: UnsafePointer<TKPBluetoothClassicInterface>) -> UnsafePointer<TKPBluetoothInterface> {
     var value = TKPBluetoothInterface()
     value.size = UInt32(MemoryLayout<TKPBluetoothInterface>.size)
     value.version = UInt32(kTKPBluetoothVersion)
@@ -339,7 +337,7 @@ private func makeBluetoothTable(classic: UnsafePointer<TKPBluetoothClassicInterf
         let uuid = canonicalUUID(String(cString: characteristic))
         return bluetooth.simple { try await $0.notify(uuid, data) }
     }
-    if instances { (value.gattClient, value.gattServer, value.l2cap) = (gattClientTable, gattServerTable, channelTable) }
+    (value.gattClient, value.gattServer, value.l2cap) = (gattClientTable, gattServerTable, channelTable)
     value.classic = classic
     return table(value)
 }
