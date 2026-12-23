@@ -448,7 +448,7 @@ services and development headers available on the target.
 | `DarwinCore` | POSIX event loop, timers, descriptor watches, storage and headless windows |
 | `DarwinWayland` | Direct Wayland windows, displays, presentation surfaces and input |
 | `DarwinWiFi` | Interface discovery, power, hardware address, scanning, joining open/WPA2-Personal networks and link monitoring through IO80211Family |
-| `DarwinBluetooth` | Controller state, BLE central and peripheral GATT, scanning and advertising through `org.pureswift.bluetoothd` XPC |
+| `DarwinBluetooth` | Controller state, BLE central and peripheral GATT, scanning and advertising, and classic Bluetooth, through `org.pureswift.bluetoothd` XPC |
 | `DarwinDesktop` | Global CFPreferences appearance, IOKit power assertions and battery state |
 | `DarwinSecrets` | Generic passwords in Keychain via Security |
 | `Darwin` | Core, native system services and media library (enable DarwinWayland separately for graphical builds) |
@@ -497,6 +497,24 @@ Providers that do not offer instance-aware operations can use the UUID-based int
 discovery through the `org.puredarwin.bluetoothd` service and its line-based
 command interface.
 
+Classic Bluetooth has an XPC session of its own, so its handler and the Low
+Energy ones don't end each other's work. It needs a `bluetoothd` that has the
+Classic requests; with an older one, or without a controller, every call says
+that it is unavailable.
+
+- The daemon lets only programs that run as root pair, change the controller's
+  power, name or discoverability, and see every paired device. Others get
+  `kTKPStatusPermissionDenied`, and see the devices that they use.
+- What a program asks for lasts until its handler is removed: channels,
+  listening, published records, an inquiry and discoverability. It also ends
+  if the daemon or the controller goes away, which `controllerChanged` tells.
+- The handler answers only for pairings that the program begins.
+- An RFCOMM channel is a stream socket. An L2CAP channel is a datagram socket,
+  as Darwin's local sockets have no packets with an end of file. Once such a
+  channel is closed, reading fails with `ECONNRESET`; a full one gives
+  `ENOBUFS`, and a packet that is too large for the device `EMSGSIZE`. Empty
+  packets from the device are left out.
+
 Desktop notifications, the remaining desktop services, location, accessibility
 and MIDI on Darwin still require providers. The Darwin desktop table leaves the
 dock tile's members null: on a Mac the dock tile is
@@ -505,7 +523,7 @@ system daemon can be left disabled. On macOS, `Scripts/test-darwin.sh` checks
 trait gating, the loader, timers, headless surfaces and service validation.
 An emulated IO80211Family interface exercises Wi-Fi wire records, WPA2 key
 derivation, scan and association completions, timeouts, and link changes.
-A mock Bluetooth service verifies the legacy discovery protocol and versioned XPC interactions for both GATT roles, MTU, notifications and dynamic service publication, including duplicate UUIDs, descriptor operations and deferred server responses. Real radio operations need a PureDarwin machine with supported hardware.
+A mock Bluetooth service verifies the legacy discovery protocol and versioned XPC interactions for both GATT roles, MTU, notifications and dynamic service publication, including duplicate UUIDs, descriptor operations and deferred server responses. A second one does the same for classic Bluetooth. Real radio operations need a PureDarwin machine with supported hardware.
 
 ### PureDarwin file access and media library
 
