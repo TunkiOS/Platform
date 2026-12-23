@@ -351,6 +351,33 @@ static int windowing_test(const TKPInterface *pal){
     windowing->stopSceneWindows();scenes->stop();
     return 0;
 }
+static void saw_controller(void *context, const TKPBluetoothController *controller) {
+    *(int *)context += controller->name && controller->address && !*controller->address ? 1 : 100;
+}
+/* What holds with or without a radio, and without the permissions. */
+static int classic_bluetooth_test(const TKPInterface *pal) {
+    const TKPBluetoothInterface *bluetooth = pal->extension(kTKPBluetoothExtension, kTKPBluetoothVersion);
+    const TKPBluetoothClassicInterface *classic = bluetooth->classic;
+    CHECK(classic && classic->size == sizeof *classic && classic->setHandler && classic->controller && classic->devices);
+    CHECK(classic->startInquiry && classic->pair && classic->findRecords && classic->openChannel && classic->listen);
+    CHECK(!classic->setPowered && !classic->disconnect && !classic->cancelPairing && !classic->unpair && !classic->replyPairing);
+    int seen = 0; TKPStatus status = classic->controller(saw_controller, &seen);
+    CHECK(status == kTKPStatusSuccess ? seen == 1 : status == kTKPStatusUnavailable && !seen);
+    CHECK(classic->controller(NULL, NULL) == kTKPStatusInvalid);
+    /* Nothing that finishes later starts without a handler. */
+    CHECK(classic->startInquiry() == kTKPStatusInvalid);
+    CHECK(classic->pair(1, "11:22:33:44:55:66") == kTKPStatusInvalid);
+    const TKPBluetoothClassicHandler handler = {.size = sizeof handler};
+    classic->setHandler(&handler);
+    CHECK(classic->openChannel(1, "11:22:33:44:55:66", kTKPBluetoothProtocolL2CAP, 0x1001, NULL, false) == kTKPStatusUnsupported);
+    CHECK(classic->openChannel(1, "11:22:33:44:55:66", kTKPBluetoothProtocolRFCOMM, 3, NULL, false) == kTKPStatusUnsupported);
+    CHECK(classic->openChannel(1, "11:22:33:44:55:66", kTKPBluetoothProtocolRFCOMM, 0, NULL, false) == kTKPStatusInvalid);
+    CHECK(classic->pair(1, NULL) == kTKPStatusInvalid);
+    CHECK(classic->unpublishRecord(99) == kTKPStatusInvalid);
+    CHECK(classic->stopListening(kTKPBluetoothProtocolRFCOMM, 3) == kTKPStatusInvalid);
+    classic->setHandler(NULL);
+    return 0;
+}
 int TKPApplicationMain(int argc, char **argv) {
     (void)argc; (void)argv;
     const TKPInterface *pal = TKPGetInterface(kTKPVersion);
@@ -363,6 +390,7 @@ int TKPApplicationMain(int argc, char **argv) {
     CHECK(pal->extension(kTKPWiFiExtension, 2));
     CHECK(pal->extension(kTKPBluetoothExtension, kTKPBluetoothVersion));
     CHECK(!pal->extension(kTKPBluetoothExtension, kTKPBluetoothVersion + 1));
+    CHECK(classic_bluetooth_test(pal) == 0);
     CHECK(pal->extension(kTKPDesktopExtension, 1));
     CHECK(pal->extension(kTKPFilesExtension, 1));
     CHECK(catalog_test(pal) == 0);
