@@ -23,6 +23,7 @@ sed 's/.*/"&"/' "$work/sources.txt" > "$work/sources-quoted.txt"
 "$java_home/bin/javac" -source 8 -target 8 -classpath "$android_jar" -d "$work/classes" @"$work/sources-quoted.txt"
 # What needs nothing of Android is tested here.
 "$java_home/bin/java" -cp "$work/classes" org.tunki.platform.ServiceRecordTests
+"$java_home/bin/java" -cp "$work/classes" org.tunki.platform.PreparedWritesTests
 "$java_home/bin/jar" cf "$work/classes.jar" -C "$work/classes" .
 "$build_tools/d8" --min-api 31 --lib "$android_jar" --output "$work/dex" "$work/classes.jar"
 "$ndk_bin/${triple}31-clang" -shared -fPIC -Wall -Wextra -I"$root/include" \
