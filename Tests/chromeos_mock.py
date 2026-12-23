@@ -2,6 +2,7 @@
 import asyncio
 import os
 import sys
+import xml.etree.ElementTree
 from dbus_next import Variant, Message, MessageType, PropertyAccess
 from dbus_next.aio import MessageBus
 from dbus_next.service import ServiceInterface, method, signal, dbus_property
@@ -15,6 +16,7 @@ WIFI = '/device/wlan0'
 NETWORK = '/service/wifi1'
 ADDRESS = '11:22:33:44:55:66'
 BLUEZ_DEVICE = '/org/bluez/hci0/dev_11_22_33_44_55_66'
+CLASSIC_DEVICE = '/org/bluez/hci0/dev_AA_BB_CC_DD_EE_01'
 SERVICE = BLUEZ_DEVICE + '/service0001'
 CHAR = SERVICE + '/char0002'
 UUID = '0000180d-0000-1000-8000-00805f9b34fb'
@@ -111,9 +113,36 @@ class Power(ServiceInterface):
 
 
 class BlueZAdapter(ServiceInterface):
-    def __init__(self, device):
+    def __init__(self, device, classic=None, bus=None):
         super().__init__('org.bluez.Adapter1')
-        self.device = device
+        self.device, self.classic, self.bus = device, classic, bus
+        self.transport, self.alias, self.discoverable = 'auto', 'Fixture', False
+
+    @dbus_property(access=PropertyAccess.READ)
+    def Address(self) -> 's':
+        return '00:AA:01:00:00:23'
+
+    @dbus_property(access=PropertyAccess.READ)
+    def Class(self) -> 'u':
+        return 0x6C010C
+
+    @dbus_property()
+    def Alias(self) -> 's':
+        return self.alias
+
+    @Alias.setter
+    def Alias(self, value: 's'):
+        self.alias = value
+        self.emit_properties_changed({'Alias': value})
+
+    @dbus_property()
+    def Discoverable(self) -> 'b':
+        return self.discoverable
+
+    @Discoverable.setter
+    def Discoverable(self, value: 'b'):
+        self.discoverable = value
+        self.emit_properties_changed({'Discoverable': value})
 
     @dbus_property(access=PropertyAccess.READ)
     def Powered(self) -> 'b':
@@ -121,11 +150,20 @@ class BlueZAdapter(ServiceInterface):
 
     @method()
     def SetDiscoveryFilter(self, values: 'a{sv}'):
-        assert values['Transport'].value == 'le'
+        self.transport = values['Transport'].value
+        assert self.transport in ('le', 'bredr')
 
     @method()
     def StartDiscovery(self):
-        asyncio.get_running_loop().call_later(.1, self.device.emit_properties_changed, {'RSSI': -43})
+        if self.transport == 'le':
+            asyncio.get_running_loop().call_later(.1, self.device.emit_properties_changed, {'RSSI': -43})
+        else:
+            asyncio.get_running_loop().call_later(.1, self.classic.emit_properties_changed, {'RSSI': -51})
+
+    @method()
+    def RemoveDevice(self, path: 'o'):
+        assert path == CLASSIC_DEVICE
+        self.bus.unexport(path)
 
     @method()
     def StopDiscovery(self):
@@ -170,6 +208,161 @@ class BlueZDevice(ServiceInterface):
     def Disconnect(self):
         self.connected = False
         self.emit_properties_changed({'Connected': False, 'ServicesResolved': False})
+
+
+class Rejected(Exception):
+    pass
+
+
+class BlueZManagers:
+    """The pairing agent and the service records that a program registered, and who it was."""
+    def __init__(self, bus):
+        self.bus, self.sender, self.agent = bus, None, None
+        bus.add_message_handler(self.track)
+
+    def track(self, message):
+        if message.message_type == MessageType.METHOD_CALL and message.interface in ('org.bluez.AgentManager1', 'org.bluez.ProfileManager1'):
+            self.sender = message.sender
+
+    async def ask(self, member, signature='o', *values):
+        reply = await self.bus.call(Message(destination=self.sender, path=self.agent, interface='org.bluez.Agent1', member=member,
+                                            signature=signature, body=[CLASSIC_DEVICE, *values] if signature else []))
+        if reply.message_type != MessageType.METHOD_RETURN:
+            assert reply.error_name == 'org.bluez.Error.Rejected', reply.body
+            raise Rejected
+        return reply.body
+
+
+class BlueZAgentManager(ServiceInterface):
+    def __init__(self, managers):
+        super().__init__('org.bluez.AgentManager1')
+        self.managers = managers
+
+    @method()
+    def RegisterAgent(self, path: 'o', capability: 's'):
+        assert self.managers.agent is None and capability == 'KeyboardDisplay'
+        self.managers.agent = path
+
+
+class BlueZProfileManager(ServiceInterface):
+    def __init__(self):
+        super().__init__('org.bluez.ProfileManager1')
+        self.profiles = {}
+
+    @method()
+    def RegisterProfile(self, path: 'o', uuid: 's', options: 'a{sv}'):
+        # Nothing for BlueZ to listen on: that is the program's to do.
+        assert path not in self.profiles and set(options) == {'ServiceRecord', 'Role'} and options['Role'].value == 'server'
+        record = xml.etree.ElementTree.fromstring(options['ServiceRecord'].value.split('?>', 1)[1])
+        values = {attribute.get('id'): attribute[0] for attribute in record}
+        assert record.tag == 'record' and set(values) == {'0x0001', '0x0004', '0x0100'}
+        assert [item.get('value') for item in values['0x0001'].iter('uuid')] == ['0x1101']
+        assert [(item.tag, item.get('value')) for item in values['0x0004'].iter() if item.tag != 'sequence'] == [('uuid', '0x0100'), ('uuid', '0x0003'), ('uint8', '0x03')]
+        assert values['0x0100'].get('encoding') == 'hex' and bytes.fromhex(values['0x0100'].get('value')) == b'A<&"> B'
+        self.profiles[path] = uuid
+
+    @method()
+    def UnregisterProfile(self, path: 'o'):
+        del self.profiles[path]
+
+
+class BlueZClassicDevice(ServiceInterface):
+    def __init__(self, managers):
+        super().__init__('org.bluez.Device1')
+        self.managers, self.connected, self.connects = managers, False, 0
+        managers.bus.add_message_handler(self.answer)
+        # What bluetooth_classic_tests.c pairs through, in order.
+        self.steps = [self.confirm, self.pin, self.pin, self.passkey, self.passkey, self.authorize, self.display_passkey, self.display_pin,
+                      self.withdraw, self.confirm, self.confirm]
+
+    def answer(self, message):
+        """Answers what may fail: the library logs an error that a method raises as if it were a fault."""
+        if message.message_type != MessageType.METHOD_CALL or message.path != CLASSIC_DEVICE or message.interface != self.name:
+            return None
+        if message.member == 'Pair':
+            asyncio.create_task(self.pair(message))
+            return True
+        if message.member == 'Connect':
+            self.connects += 1
+            if self.connects == 1:
+                return Message.new_error(message, 'org.bluez.Error.NotAvailable', 'No profile')
+        return None
+
+    async def pair(self, message):
+        try:
+            await self.steps.pop(0)()
+            reply = Message.new_method_return(message)
+        except Rejected:
+            reply = Message.new_error(message, 'org.bluez.Error.AuthenticationRejected', 'Rejected')
+        await self.managers.bus.send(reply)
+
+    async def confirm(self):
+        await self.managers.ask('RequestConfirmation', 'ou', 123456)
+
+    async def pin(self):
+        assert await self.managers.ask('RequestPinCode') == ['0000']
+
+    async def passkey(self):
+        assert await self.managers.ask('RequestPasskey') == [4321]
+
+    async def authorize(self):
+        await self.managers.ask('RequestAuthorization')
+
+    async def display_passkey(self):
+        for entered in range(3):
+            await self.managers.ask('DisplayPasskey', 'ouq', 42, entered)
+
+    async def display_pin(self):
+        await self.managers.ask('DisplayPinCode', 'os', '9876')
+
+    async def withdraw(self):
+        request = asyncio.create_task(self.managers.ask('RequestPinCode'))
+        await asyncio.sleep(.3)
+        assert not request.done()
+        await self.managers.ask('Cancel', '')
+        await request
+
+    @dbus_property(access=PropertyAccess.READ)
+    def Address(self) -> 's':
+        return 'AA:BB:CC:DD:EE:01'
+
+    @dbus_property(access=PropertyAccess.READ)
+    def Name(self) -> 's':
+        return 'Classic fixture'
+
+    @dbus_property(access=PropertyAccess.READ)
+    def Class(self) -> 'u':
+        return 0x240404
+
+    @dbus_property(access=PropertyAccess.READ)
+    def RSSI(self) -> 'n':
+        return -51
+
+    @dbus_property(access=PropertyAccess.READ)
+    def UUIDs(self) -> 'as':
+        return ['00001101-0000-1000-8000-00805f9b34fb']
+
+    @dbus_property(access=PropertyAccess.READ)
+    def Paired(self) -> 'b':
+        return False
+
+    @dbus_property(access=PropertyAccess.READ)
+    def Connected(self) -> 'b':
+        return self.connected
+
+    @method()
+    def Pair(self):
+        raise NotImplementedError  # answered above
+
+    @method()
+    def Connect(self):
+        self.connected = True
+        self.emit_properties_changed({'Connected': True})
+
+    @method()
+    def Disconnect(self):
+        self.connected = False
+        self.emit_properties_changed({'Connected': False})
 
 
 class BlueZService(ServiceInterface):
@@ -569,7 +762,12 @@ async def main():
     bus.export('/org/chromium/PowerManager', Power())
     bus.export('/org/chromium/UrlHandlerService', AshURL())
     bluez = BlueZDevice()
-    bus.export('/org/bluez/hci0', BlueZAdapter(bluez))
+    managers = BlueZManagers(bus)
+    classic = BlueZClassicDevice(managers)
+    bus.export('/org/bluez', BlueZAgentManager(managers))
+    bus.export('/org/bluez', BlueZProfileManager())
+    bus.export('/org/bluez/hci0', BlueZAdapter(bluez, classic, bus))
+    bus.export(CLASSIC_DEVICE, classic)
     bus.export('/org/bluez/hci0', BlueZGattManager(bus))
     bus.export('/org/bluez/hci0', BlueZAdvertisingManager())
     bus.export(BLUEZ_DEVICE, bluez)
