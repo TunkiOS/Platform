@@ -71,7 +71,7 @@ protocol ClassicTransport: Sendable {
     func shutdown() async
 }
 
-/// The transport of the system's Bluetooth stack. There is none for Floss yet.
+/// The transport of the system's Bluetooth stack: Floss's while that is enabled, or else BlueZ's.
 private actor ClassicRadio {
     let preferFloss: Bool
     let callbacks: ClassicCallbacks
@@ -80,13 +80,12 @@ private actor ClassicRadio {
     init(preferFloss: Bool, callbacks: ClassicCallbacks) { (self.preferFloss, self.callbacks) = (preferFloss, callbacks) }
 
     func selected() async throws -> any ClassicTransport {
-        if preferFloss, let enabled = await FlossTransport.enabled() { flossSelected = enabled }
-        if flossSelected {
+        if preferFloss, let enabled = await FlossTransport.enabled(), enabled != flossSelected {
+            flossSelected = enabled
             await shutdown()
-            throw ServiceError.unavailable
         }
         if let transport { return transport }
-        let new = BlueZClassicTransport(callbacks: callbacks)
+        let new: any ClassicTransport = flossSelected ? FlossClassicTransport(callbacks: callbacks) : BlueZClassicTransport(callbacks: callbacks)
         transport = new
         return new
     }
