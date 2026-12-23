@@ -378,6 +378,48 @@ static int classic_bluetooth_test(const TKPInterface *pal) {
     classic->setHandler(NULL);
     return 0;
 }
+static unsigned refused;
+static void read_nothing(void *context, uint64_t request, const char *device, TKPGATTAttributeID attribute, const uint8_t *value, size_t length, TKPGATTResult result) {
+    (void)context; (void)request; (void)device; (void)attribute; (void)value; (void)length; (void)result; refused++;
+}
+/* The same for attribute instances and LE channels. No device is connected. */
+static int instance_bluetooth_test(const TKPInterface *pal) {
+    const TKPBluetoothInterface *bluetooth = pal->extension(kTKPBluetoothExtension, kTKPBluetoothVersion);
+    const char *device = "11:22:33:44:55:66", *uuid = "2A37"; const uint8_t value = 1;
+    const TKPGATTClientInterface *client = bluetooth->gattClient; CHECK(client && client->size == sizeof *client);
+    CHECK(client->discoverServices(1, device, true) == kTKPStatusInvalid);
+    const TKPGATTClientHandler heard = {.size = sizeof heard, .valueUpdated = read_nothing};
+    client->setHandler(&heard);
+    CHECK(client->discoverServices(1, NULL, true) == kTKPStatusInvalid);
+    CHECK(client->discoverServices(1, device, true) == kTKPStatusUnavailable);
+    CHECK(client->read(1, device, 0x10001, 0) == kTKPStatusUnavailable);
+    CHECK(client->write(1, device, 0x10001, 0, NULL, 1, true) == kTKPStatusInvalid);
+    client->setHandler(NULL); CHECK(!refused);
+
+    const TKPGATTServerInterface *server = bluetooth->gattServer; CHECK(server && server->size == sizeof *server);
+    const TKPGATTLocalCharacteristic characteristic = {.attribute = {.identifier = 2, .uuid = uuid, .permissions = kTKPGATTAttributeRead}, .properties = kTKPGATTRead};
+    TKPGATTLocalService service = {.identifier = 1, .uuid = "180D", .primary = true, .characteristics = &characteristic, .characteristicCount = 1};
+    CHECK(server->publish(1, &service) == kTKPStatusUnavailable);
+    const TKPGATTServerHandler asked = {.size = sizeof asked};
+    server->setHandler(&asked);
+    CHECK(server->publish(1, NULL) == kTKPStatusInvalid);
+    service.identifier = 2; TKPStatus status = server->publish(1, &service);
+    CHECK(status == kTKPStatusInvalid || status == kTKPStatusUnavailable);
+    CHECK(server->unpublish(1, 1) == kTKPStatusStale);
+    CHECK(server->respond("1", 0, NULL, 0) == kTKPStatusStale);
+    CHECK(server->notify(1, device, 2, &value, 1) == kTKPStatusStale);
+    CHECK(server->canNotify(&device, 1, 2, 513) == kTKPStatusInvalid);
+    server->setHandler(NULL);
+
+    const TKPL2CAPInterface *channels = bluetooth->l2cap; CHECK(channels && channels->size == sizeof *channels);
+    CHECK(channels->publish(1, false) == kTKPStatusUnavailable);
+    const TKPL2CAPHandler opened = {.size = sizeof opened};
+    channels->setHandler(&opened);
+    CHECK(channels->open(1, device, 0) == kTKPStatusInvalid && channels->open(1, device, 0x100) == kTKPStatusInvalid);
+    status = channels->unpublish(1, 0x80); CHECK(status == kTKPStatusInvalid || status == kTKPStatusUnavailable);
+    channels->setHandler(NULL);
+    return 0;
+}
 int TKPApplicationMain(int argc, char **argv) {
     (void)argc; (void)argv;
     const TKPInterface *pal = TKPGetInterface(kTKPVersion);
@@ -391,6 +433,7 @@ int TKPApplicationMain(int argc, char **argv) {
     CHECK(pal->extension(kTKPBluetoothExtension, kTKPBluetoothVersion));
     CHECK(!pal->extension(kTKPBluetoothExtension, kTKPBluetoothVersion + 1));
     CHECK(classic_bluetooth_test(pal) == 0);
+    CHECK(instance_bluetooth_test(pal) == 0);
     CHECK(pal->extension(kTKPDesktopExtension, 1));
     CHECK(pal->extension(kTKPFilesExtension, 1));
     CHECK(catalog_test(pal) == 0);
