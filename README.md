@@ -500,7 +500,7 @@ Swift SDK and produces `libTunkiPlatformAndroid.so`. Set `ANDROID_NDK_HOME`. The
 |---|---|
 | `AndroidCore` | Native Activity lifecycle, multiple windows and monitors, input, loop, storage, logging, permissions |
 | `AndroidWiFi` | Wi-Fi status, scans, system-approved and app-local joins |
-| `AndroidBluetooth` | BLE central and peripheral operations, GATT publication and advertising |
+| `AndroidBluetooth` | BLE central and peripheral operations, GATT publication and advertising; classic inquiry, pairing, services and RFCOMM |
 | `AndroidMedia` | Native AAudio PCM streams, MediaCodec, MediaExtractor, MediaMuxer |
 | `AndroidServices` | Sensors, location, NSD and TCP, document URIs, encrypted secrets, notifications, appearance, power, accessibility and MIDI |
 | `AndroidFiles` | Native SAF pickers, persistable URI grants and document operations |
@@ -516,6 +516,28 @@ bars and tray icons, privileged system controls, and protected media are not
 available through this provider.
 NSD TXT records on Android versions before API 37 support UTF-8 text values;
 arbitrary binary values return unsupported.
+
+Classic Bluetooth uses Android's public API only, which leaves an app less than
+other platforms do. `TKPBluetoothClassicInterface` members that it has no way to
+do are null.
+
+- An app can't switch the radio, end a connection, or cancel or forget a pairing.
+  Android asks the user about each pairing in a window of its own.
+- RFCOMM channels are opened by service, as Android takes no channel numbers.
+  There are no L2CAP channels. A channel's bytes pass through a local socket
+  pair, as a `BluetoothSocket` doesn't give its descriptor.
+- A device's records say only which services it has, without their channels.
+- To accept channels, listen on a number and publish a record that has it; the
+  order doesn't matter. The number is the app's own: Android chooses the one that
+  other devices see, and puts it in the record it publishes, which keeps the first
+  service and the name. These channels always need pairing and encryption.
+- Connecting to a device asks for its services, which is what makes Android
+  connect. Android ends the connection when no channel uses it.
+- A device is shown as connected if it connected while a handler was set.
+- The controller's address and class aren't known. Android asks the user before
+  other devices may find it, and ends that after two minutes. The call succeeds
+  once the user is asked, and `controllerChanged` tells if it happens.
+- Inquiries need the Bluetooth scan permission, and location for their results.
 
 `Scripts/test-android.sh` builds a standalone smoke APK from the canonical
 CMake PAL. Set `ANDROID_HOME`, `JAVA_HOME`,
