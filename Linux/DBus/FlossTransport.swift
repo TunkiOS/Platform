@@ -351,7 +351,7 @@ actor FlossTransport: BLETransport {
     func shutdown() async { await reset() }
 }
 
-private func flossUUID(_ argument: Argument) -> String? {
+func flossUUID(_ argument: Argument) -> String? {
     if let text = argument.text { return canonicalUUID(text) }
     let bytes = argument.byteValues
     guard bytes.count == 16 else { return nil }
@@ -359,7 +359,7 @@ private func flossUUID(_ argument: Argument) -> String? {
     let digits = Array(hex)
     return [0..<8, 8..<12, 12..<16, 16..<20, 20..<32].map { String(digits[$0]) }.joined(separator: "-")
 }
-private func flossUUIDArgument(_ uuid: String) throws -> Argument {
+func flossUUIDArgument(_ uuid: String) throws -> Argument {
     guard let uuid = UUID(uuidString: canonicalUUID(uuid)) else { throw ServiceError.invalid }
     var value = uuid.uuid
     return .bytes(withUnsafeBytes(of: &value) { Array($0) })

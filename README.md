@@ -260,7 +260,7 @@ Both platform libraries can be built using `--traits Linux,ChromeOS`.
 | Audio, MIDI | SDL3 with ALSA/PipeWire/PulseAudio; ALSA sequencer if present | SDL3 via the CRAS ALSA PCM plugin or another image-provided CRAS-compatible audio route; ALSA MIDI when available |
 | Wi-Fi | NetworkManager where installed | Shill (`org.chromium.flimflam`), system bus |
 | Bluetooth LE | BlueZ (`org.bluez`) | Floss (`org.chromium.bluetooth`) or shared BlueZ, selected at runtime |
-| Classic Bluetooth | BlueZ and the kernel's Bluetooth sockets | Shared BlueZ; not with Floss yet |
+| Classic Bluetooth | BlueZ and the kernel's Bluetooth sockets | Floss or shared BlueZ, selected at runtime |
 | Power and sleep | UPower, desktops may provide inhibit APIs | powerd (`org.chromium.PowerManager`) supply protobuf and suspend signals |
 | Desktop integration | Freedesktop desktop services | Use image-provided portal, notifications and screensaver services if available |
 | Secrets, location, permissions | Optional services | Application-isolated Secret Service, GeoClue2 with OS authorization, and PAL permission state |
@@ -304,7 +304,23 @@ of its own, so its discovery filter doesn't replace that of an LE scan.
   discovery channel is held open for as long as the connection is wanted.
 - RFCOMM channel sizes are reported as 0, for unknown, and listening on an
   L2CAP PSM below 0x1001 needs a privileged program.
-- With Floss, every call reports that classic Bluetooth is unavailable.
+
+With Floss, classic Bluetooth goes through its adapter and socket manager. It
+offers less than BlueZ, and these follow from its D-Bus interface:
+
+- There are no L2CAP channels: Floss gives them as streams of bytes, in which
+  the packets can't be told apart, so opening and listening are refused.
+- Floss opens RFCOMM channels by service. For a number, the device's services
+  are searched for the one that has it.
+- A device's records are made of what Floss reads of them: service, RFCOMM
+  channel or PSM, and name. Without a service, those that Floss knows the device
+  to have are looked up. A search that fails can't be told from an empty one.
+- A published record keeps its first service, RFCOMM channel and name. One
+  without an RFCOMM channel is refused.
+- Only devices with a profile that Floss has can be connected to by themselves.
+- Floss accepts a pairing with nothing to compare by itself, if this computer
+  began it. It tells every program of the other requests, so the system's own
+  window may ask as well.
 
 ### Image integration
 

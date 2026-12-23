@@ -1,6 +1,7 @@
 """Release-shaped Shill, powerd, BlueZ and Floss service fixtures on a private bus."""
 import asyncio
 import os
+import socket
 import sys
 import xml.etree.ElementTree
 from dbus_next import Variant, Message, MessageType, PropertyAccess
@@ -463,7 +464,7 @@ class BlueZAdvertisingManager(ServiceInterface):
 class FlossManager(ServiceInterface):
     def __init__(self, enabled):
         super().__init__('org.chromium.bluetooth.Manager')
-        self.enabled = enabled
+        self.enabled, self.powered = enabled, True
 
     @method()
     def GetFlossEnabled(self) -> 'b':
@@ -475,7 +476,299 @@ class FlossManager(ServiceInterface):
 
     @method()
     def GetAdapterEnabled(self, adapter: 'i') -> 'b':
+        return self.powered
+
+    @method()
+    def Start(self, adapter: 'i'):
+        self.powered = True
+
+    @method()
+    def Stop(self, adapter: 'i'):
+        self.powered = False
+
+
+HEADSET = 'AA:BB:CC:DD:EE:01'
+SERIAL = bytes.fromhex('0000110100001000800000805f9b34fb')
+
+
+class FlossAdapter(ServiceInterface):
+    """Floss's classic part, with the device and the pairings of BlueZClassicDevice."""
+    def __init__(self, bus):
+        super().__init__('org.chromium.bluetooth.Bluetooth')
+        self.bus, self.sender, self.path = bus, None, None
+        self.name_, self.discoverable, self.connected, self.connects = 'Fixture', False, False, 0
+        self.known, self.bond, self.answers, self.record, self.pairing = True, 0, None, None, None
+        # As in BlueZClassicDevice: what is told of each pairing, and the answer that it needs.
+        ssp = lambda variant, number: ('OnSspRequest', 'a{sv}uuu', [self.device(), 0, variant, number])
+        pin = ('OnPinRequest', 'a{sv}ub', [self.device(), 0, False])
+        self.steps = [(ssp(0, 123456), ('confirm', True)), (pin, ('pin', b'0000')), (pin, ('pin', b'0000')),
+                      (ssp(1, 0), ('passkey', 4321)), (ssp(1, 0), ('passkey', 4321)), (ssp(2, 0), ('confirm', True)),
+                      (ssp(3, 42), None), (('OnPinDisplay', 'a{sv}s', [self.device(), '9876']), None),
+                      (pin, 'withdraw'), (ssp(0, 123456), ('confirm', True)), (ssp(0, 123456), ('confirm', True))]
+        bus.add_message_handler(self.track)
+
+    def track(self, message):
+        if message.message_type == MessageType.METHOD_CALL and message.path == '/org/chromium/bluetooth/hci0/adapter':
+            self.sender = message.sender
+
+    def device(self):
+        return {'address': v('s', HEADSET), 'name': v('s', '')}
+
+    async def tell(self, member, signature, body, interface='BluetoothCallback', descriptors=()):
+        reply = await self.bus.call(Message(destination=self.sender, path=self.path, interface='org.chromium.bluetooth.' + interface,
+                                            member=member, signature=signature, body=body, unix_fds=list(descriptors)))
+        assert reply.message_type == MessageType.METHOD_RETURN, reply.body
+
+    def later(self, *arguments):
+        asyncio.create_task(self.tell(*arguments))
+
+    @method()
+    def RegisterCallback(self, path: 'o') -> 'u':
+        self.path = path
+        return 1
+
+    @method()
+    def RegisterConnectionCallback(self, path: 'o') -> 'u':
+        return 2
+
+    @method()
+    def GetAddress(self) -> 's':
+        return '00:AA:01:00:00:23'
+
+    @method()
+    def GetName(self) -> 's':
+        return self.name_
+
+    @method()
+    def SetName(self, name: 's') -> 'b':
+        self.name_ = name
+        self.later('OnNameChanged', 's', [name])
         return True
+
+    @method()
+    def GetBluetoothClass(self) -> 'u':
+        return 0x6C010C
+
+    @method()
+    def GetDiscoverable(self) -> 'b':
+        return self.discoverable
+
+    @method()
+    def SetDiscoverable(self, mode: 'u', duration: 'u') -> 'b':
+        assert duration == 0
+        self.discoverable = mode == 2
+        self.later('OnDiscoverableChanged', 'b', [self.discoverable])
+        return True
+
+    @method()
+    def StartDiscovery(self) -> 'b':
+        async def discover():
+            await self.tell('OnDiscoveringChanged', 'b', [True])
+            await self.tell('OnDeviceFound', 'a{sv}', [{'address': v('s', ADDRESS), 'name': v('s', 'LE')}])
+            await self.tell('OnDeviceFound', 'a{sv}', [self.device()])
+        asyncio.create_task(discover())
+        return True
+
+    @method()
+    def CancelDiscovery(self) -> 'b':
+        self.later('OnDiscoveringChanged', 'b', [False])
+        return True
+
+    @method()
+    def GetBondedDevices(self) -> 'aa{sv}':
+        return [self.device()] if self.known else []
+
+    @method()
+    def GetConnectedDevices(self) -> 'aa{sv}':
+        return [self.device()] if self.connected else [{'address': v('s', ADDRESS), 'name': v('s', 'LE')}]
+
+    @method()
+    def GetRemoteType(self, device: 'a{sv}') -> 'u':
+        return 1 if device['address'].value == HEADSET else 2
+
+    @method()
+    def GetRemoteName(self, device: 'a{sv}') -> 's':
+        return 'Classic fixture'
+
+    @method()
+    def GetRemoteClass(self, device: 'a{sv}') -> 'u':
+        return 0x240404
+
+    @method()
+    def GetRemoteRSSI(self, device: 'a{sv}') -> 'n':
+        return -51
+
+    @method()
+    def GetRemoteUuids(self, device: 'a{sv}') -> 'aay':
+        return [SERIAL]
+
+    @method()
+    def GetRemoteConnected(self, device: 'a{sv}') -> 'b':
+        return self.connected
+
+    @method()
+    def ConnectAllEnabledProfiles(self, device: 'a{sv}') -> 'u':
+        self.connects += 1
+        if self.connects == 1:
+            self.later('OnDeviceConnectionFailed', 'a{sv}u', [self.device(), 1], 'BluetoothConnectionCallback')
+        else:
+            self.connected = True
+            self.later('OnDeviceConnected', 'a{sv}', [self.device()], 'BluetoothConnectionCallback')
+        return 0
+
+    @method()
+    def DisconnectAllEnabledProfiles(self, device: 'a{sv}') -> 'b':
+        self.connected = False
+        self.later('OnDeviceDisconnected', 'a{sv}', [self.device()], 'BluetoothConnectionCallback')
+        return True
+
+    @method()
+    def GetBondState(self, device: 'a{sv}') -> 'u':
+        return self.bond
+
+    @method()
+    def CreateBond(self, device: 'a{sv}', transport: 'u') -> 'u':
+        assert transport == 1 and device['address'].value == HEADSET and self.pairing is None
+        self.pairing = asyncio.create_task(self.pair(*self.steps.pop(0)))
+        return 0
+
+    async def pair(self, request, expected):
+        self.answers = asyncio.Queue()
+        await self.tell('OnBondStateChanged', 'usu', [0, HEADSET, 1])
+        await self.tell(*request)
+        if expected == 'withdraw':
+            await asyncio.sleep(.3)
+            assert self.answers.empty()
+            paired = False
+        elif expected is None:
+            await asyncio.sleep(.1)
+            paired = True
+        else:
+            answer = await self.answers.get()
+            paired = answer is not None
+            assert not paired or answer == expected, answer
+        self.pairing = None
+        # Each step pairs anew, so the device isn't left bonded.
+        await self.tell('OnBondStateChanged', 'usu', [0 if paired else 9, HEADSET, 2 if paired else 0])
+
+    @method()
+    def SetPairingConfirmation(self, device: 'a{sv}', accept: 'b') -> 'b':
+        self.answers.put_nowait(('confirm', True) if accept else None)
+        return True
+
+    @method()
+    def SetPin(self, device: 'a{sv}', accept: 'b', pin: 'ay') -> 'b':
+        self.answers.put_nowait(('pin', pin) if accept else None)
+        return True
+
+    @method()
+    def SetPasskey(self, device: 'a{sv}', accept: 'b', passkey: 'ay') -> 'b':
+        assert len(passkey) == 4
+        self.answers.put_nowait(('passkey', int.from_bytes(passkey, sys.byteorder)) if accept else None)
+        return True
+
+    @method()
+    def RemoveBond(self, device: 'a{sv}') -> 'b':
+        self.known = False
+        self.later('OnDeviceCleared', 'a{sv}', [self.device()])
+        return True
+
+    def header(self, uuid, name, channel):
+        return {'type': v('u', 0), '0': v('a{sv}', {'sdp_type': v('u', 0), 'uuid': v('ay', uuid), 'service_name': v('s', name),
+                                                    'rfcomm_channel_number': v('i', channel), 'l2cap_psm': v('i', -1)})}
+
+    @method()
+    def SdpSearch(self, device: 'a{sv}', uuid: 'ay') -> 'b':
+        assert uuid == SERIAL
+        self.later('OnSdpSearchComplete', 'a{sv}ayaa{sv}', [self.device(), uuid, [self.header(uuid, 'Port', 3)]])
+        return True
+
+    @method()
+    def CreateSdpRecord(self, record: 'a{sv}') -> 'b':
+        header = record['0'].value
+        assert record['type'].value == 0 and header['uuid'].value == SERIAL
+        # All of these have to be there.
+        assert {key: value.signature for key, value in header.items()} == {
+            'sdp_type': 'u', 'uuid': 'ay', 'service_name_length': 'u', 'service_name': 's', 'rfcomm_channel_number': 'i', 'l2cap_psm': 'i',
+            'profile_version': 'i', 'user1_len': 'i', 'user1_data': 'ay', 'user2_len': 'i', 'user2_data': 'ay'}
+        assert (header['service_name'].value, header['service_name_length'].value) == ('A<&"> B', 7)
+        # Every program hears of every record.
+        self.later('OnSdpRecordCreated', 'a{sv}i', [self.header(SERIAL, 'Other', 9), 76])
+        self.later('OnSdpRecordCreated', 'a{sv}i', [self.header(SERIAL, 'A', header['rfcomm_channel_number'].value), 77])
+        return True
+
+    @method()
+    def RemoveSdpRecord(self, handle: 'i') -> 'b':
+        assert handle == 77
+        return True
+
+
+class FlossSockets(ServiceInterface):
+    def __init__(self, adapter):
+        super().__init__('org.chromium.bluetooth.SocketManager')
+        self.adapter, self.accepts = adapter, 0
+
+    def tell(self, *arguments, **options):
+        return self.adapter.tell(*arguments, 'SocketManagerCallback', **options)
+
+    @method()
+    def RegisterCallback(self, path: 'o') -> 'u':
+        return 5
+
+    async def connected(self, member, signature, body, identifier, port):
+        """A channel that greets, and then gives back what it gets."""
+        ours, theirs = socket.socketpair()
+        ours.setblocking(False)
+        properties = {'id': v('t', identifier), 'remote_device': v('a{sv}', self.adapter.device()), 'sock_type': v('u', 1), 'flags': v('i', 0),
+                      'fd': v('a{sv}', {'optional_value': v('h', 0)}), 'port': v('i', port), 'uuid': v('a{sv}', {}),
+                      'max_rx_size': v('i', 990), 'max_tx_size': v('i', 330)}
+        if member == 'OnOutgoingConnectionResult':
+            properties = {'optional_value': v('a{sv}', properties)}
+        await self.tell(member, signature, body + [properties], descriptors=[theirs.fileno()])
+        theirs.close()
+        loop = asyncio.get_running_loop()
+        await loop.sock_sendall(ours, b'hi')
+        while data := await loop.sock_recv(ours, 100):
+            await loop.sock_sendall(ours, data)
+        ours.close()
+
+    @method()
+    def CreateRfcommSocketToServiceRecord(self, callback: 'u', device: 'a{sv}', uuid: 'ay') -> 'a{sv}':
+        assert callback == 5 and uuid == SERIAL
+        asyncio.create_task(self.connected('OnOutgoingConnectionResult', 'tua{sv}', [11, 0], 11, 3))
+        return {'status': v('u', 0), 'id': v('t', 11)}
+
+    @method()
+    def CreateInsecureRfcommSocketToServiceRecord(self, callback: 'u', device: 'a{sv}', uuid: 'ay') -> 'a{sv}':
+        asyncio.create_task(self.tell('OnOutgoingConnectionResult', 'tua{sv}', [12, 1, {}]))
+        return {'status': v('u', 0), 'id': v('t', 12)}
+
+    async def ready(self):
+        await self.tell('OnIncomingSocketReady', 'a{sv}u', [{'id': v('t', 13), 'sock_type': v('u', 1), 'flags': v('i', 7),
+                                                             'channel': v('a{sv}', {'optional_value': v('i', 6)})}, 0])
+
+    @method()
+    def ListenUsingRfcomm(self, callback: 'u', channel: 'a{sv}', uuid: 'a{sv}', name: 'a{sv}', flags: 'a{sv}') -> 'a{sv}':
+        assert callback == 5 and not channel and not uuid and not name and flags['optional_value'].value == 7
+        asyncio.create_task(self.ready())
+        return {'status': v('u', 0), 'id': v('t', 13)}
+
+    @method()
+    def Accept(self, callback: 'u', identifier: 't', timeout: 'a{sv}') -> 'u':
+        assert callback == 5 and identifier == 13 and not timeout
+        self.accepts += 1
+        if self.accepts == 1:
+            # A wait that is over without a channel is told as the first was.
+            asyncio.create_task(self.ready())
+        elif self.accepts == 2:
+            asyncio.create_task(self.connected('OnHandleIncomingConnection', 'ta{sv}', [13], 13, 6))
+        return 0
+
+    @method()
+    def Close(self, callback: 'u', identifier: 't') -> 'u':
+        assert identifier == 13
+        asyncio.create_task(self.tell('OnIncomingSocketClosed', 'tu', [13, 0]))
+        return 0
 
 
 class Floss(ServiceInterface):
@@ -754,7 +1047,7 @@ class GeoLocation(ServiceInterface):
 
 
 async def main():
-    bus = await MessageBus(bus_address=os.environ['DBUS_SYSTEM_BUS_ADDRESS']).connect()
+    bus = await MessageBus(bus_address=os.environ['DBUS_SYSTEM_BUS_ADDRESS'], negotiate_unix_fd=True).connect()
     device = Device()
     bus.export('/', Manager(device))
     bus.export(WIFI, device)
@@ -775,6 +1068,9 @@ async def main():
     bus.export(CHAR, BlueZCharacteristic())
     bus.export('/org/chromium/bluetooth/Manager', FlossManager(sys.argv[1] == 'floss'))
     bus.export('/org/chromium/bluetooth/hci0/gatt', Floss(bus))
+    adapter = FlossAdapter(bus)
+    bus.export('/org/chromium/bluetooth/hci0/adapter', adapter)
+    bus.export('/org/chromium/bluetooth/hci0/adapter', FlossSockets(adapter))
     item = SecretItem()
     bus.export('/org/freedesktop/secrets', SecretService())
     bus.export('/secrets/session', SecretSession())
