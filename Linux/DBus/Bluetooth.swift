@@ -255,7 +255,7 @@ private final class BluetoothProvider: @unchecked Sendable {
     }
 }
 
-private func withStrings(_ strings: [String], _ body: (UnsafeBufferPointer<UnsafePointer<CChar>?>) -> Void) {
+func withStrings(_ strings: [String], _ body: (UnsafeBufferPointer<UnsafePointer<CChar>?>) -> Void) {
     let storage = strings.map { strdup($0) }
     defer { storage.forEach { free($0) } }
     storage.map { $0.map { UnsafePointer($0) } }.withUnsafeBufferPointer(body)
@@ -270,13 +270,14 @@ private func bytes(_ value: UnsafePointer<UInt8>?, _ length: Int) -> [UInt8]? {
 }
 
 private var bluetooth: BluetoothProvider!
-public func shutdownBluetooth() { bluetooth?.shutdown() }
+public func shutdownBluetooth() { bluetooth?.shutdown(); shutdownClassic() }
 public func installBluetooth(_ core: UnsafePointer<TKPInterface>, preferFloss: Bool) -> UnsafePointer<TKPBluetoothInterface> {
     if bluetooth == nil { bluetooth = BluetoothProvider(core, preferFloss: preferFloss) }
+    if bluetoothTable == nil { bluetoothTable = makeBluetoothTable(classic: installClassic(core, preferFloss: preferFloss)) }
     return bluetoothTable
 }
-private let bluetoothTable = makeBluetoothTable()
-private func makeBluetoothTable() -> UnsafePointer<TKPBluetoothInterface> {
+private var bluetoothTable: UnsafePointer<TKPBluetoothInterface>!
+private func makeBluetoothTable(classic: UnsafePointer<TKPBluetoothClassicInterface>) -> UnsafePointer<TKPBluetoothInterface> {
     var value = TKPBluetoothInterface()
     value.size = UInt32(MemoryLayout<TKPBluetoothInterface>.size)
     value.version = UInt32(kTKPBluetoothVersion)
@@ -323,6 +324,7 @@ private func makeBluetoothTable() -> UnsafePointer<TKPBluetoothInterface> {
         let uuid = canonicalUUID(String(cString: characteristic))
         return bluetooth.simple { try await $0.notify(uuid, data) }
     }
+    value.classic = classic
     return table(value)
 }
 

@@ -90,6 +90,15 @@ BEGINS_WITH_SIZE(TKPMediaFormat);
 BEGINS_WITH_SIZE(TKPMediaPacket);
 BEGINS_WITH_SIZE(TKPBluetoothServerHandler);
 BEGINS_WITH_SIZE(TKPBluetoothInterface);
+BEGINS_WITH_SIZE(TKPBluetoothController);
+BEGINS_WITH_SIZE(TKPBluetoothDevice);
+BEGINS_WITH_SIZE(TKPBluetoothChannel);
+BEGINS_WITH_SIZE(TKPBluetoothClassicHandler);
+BEGINS_WITH_SIZE(TKPBluetoothClassicInterface);
+_Static_assert(sizeof(TKPBluetoothPairingKind) == 4 && sizeof(TKPBluetoothProtocol) == 4, "classic Bluetooth enumerations are 32 bits");
+/* Classic Bluetooth follows the members the table had before it. */
+_Static_assert(offsetof(TKPBluetoothInterface, l2cap) == 8 + 21 * sizeof(void *) &&
+               offsetof(TKPBluetoothInterface, classic) == 8 + 22 * sizeof(void *), "original Bluetooth prefix");
 BEGINS_WITH_SIZE(TKPLogInterface);
 BEGINS_WITH_SIZE(TKPMIDIEndpointInfo);
 BEGINS_WITH_SIZE(TKPMIDIHandler);

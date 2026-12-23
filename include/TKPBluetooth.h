@@ -1,6 +1,8 @@
 /*
- * Bluetooth Low Energy for a platform: scanning, connecting and GATT as a
- * central, and advertising as a peripheral. An optional extension of the
+ * Bluetooth for a platform. Low Energy: scanning, connecting and GATT as a
+ * central, and advertising as a peripheral. Classic (BR/EDR), in the table's
+ * optional `classic` member: inquiries, pairing, service records, and RFCOMM
+ * and L2CAP channels. An optional extension of the
  * platform layer, named "org.tunki.bluetooth": a platform without a radio, or without
  * a backend yet, returns null for it.
  *
@@ -235,6 +237,170 @@ typedef struct TKPL2CAPInterface {
     TKPStatus (*open)(uint64_t request, const char *device, uint16_t psm);
 } TKPL2CAPInterface;
 
+/*
+ * Classic Bluetooth. A device is named by its address, as text such as
+ * "11:22:33:44:55:66", and a service by UUID text.
+ */
+
+/** The computer's own controller. */
+typedef struct TKPBluetoothController {
+    uint32_t size;
+    /** Empty if the platform doesn't tell it. */
+    const char *address;
+    const char *name;
+    /** The 24-bit class of device, or 0 if it isn't known. */
+    uint32_t deviceClass;
+    bool powered;
+    /** Whether other devices' inquiries find it. */
+    bool discoverable;
+} TKPBluetoothController;
+
+/** What is known of another device. */
+typedef struct TKPBluetoothDevice {
+    uint32_t size;
+    const char *address;
+    /** Null until it is known. */
+    const char *name;
+    uint32_t deviceClass;
+    /** The signal's strength in dBm, if `rssiKnown`. */
+    int32_t rssi;
+    bool rssiKnown;
+    bool paired;
+    bool connected;
+    /** The services it was last known to offer, as UUID texts. */
+    const char *const *services;
+    size_t serviceCount;
+} TKPBluetoothDevice;
+
+/** What a device being paired needs of the user. */
+typedef TKP_ENUM(int32_t, TKPBluetoothPairingKind) {
+    /** The device's PIN: answered with its text. */
+    kTKPBluetoothPairingPIN = 1,
+    /** The number the device shows: answered with it. */
+    kTKPBluetoothPairingPasskey = 2,
+    /** Whether the device shows the same number as `passkey`. */
+    kTKPBluetoothPairingConfirm = 3,
+    /** Whether the device may pair, with nothing to compare. */
+    kTKPBluetoothPairingAuthorize = 4,
+    /** `passkey` is to be typed on the device. There is no answer to give. */
+    kTKPBluetoothPairingDisplayPasskey = 5,
+    /** `pin` is to be typed on the device. There is no answer to give. */
+    kTKPBluetoothPairingDisplayPIN = 6,
+};
+
+typedef TKP_ENUM(int32_t, TKPBluetoothProtocol) {
+    /** Numbered by server channel, 1 to 30. */
+    kTKPBluetoothProtocolRFCOMM = 1,
+    /** Numbered by protocol/service multiplexer (PSM). */
+    kTKPBluetoothProtocolL2CAP = 2,
+};
+
+/** A service record: an SDP data element sequence of attribute numbers and values, as the protocol encodes it. */
+typedef struct TKPBluetoothServiceRecord {
+    const uint8_t *bytes;
+    size_t length;
+} TKPBluetoothServiceRecord;
+
+/** A channel that opened, or didn't. */
+typedef struct TKPBluetoothChannel {
+    uint32_t size;
+    /** The token of the `openChannel` it answers, or 0 for one that the device opened. */
+    uint64_t request;
+    const char *device;
+    TKPBluetoothProtocol protocol;
+    uint16_t number;
+    /** The largest packets, in bytes, or 0 if the platform doesn't tell. */
+    uint16_t incomingMTU;
+    uint16_t outgoingMTU;
+    /**
+     * With a status of success, a connected descriptor that belongs to the
+     * handler from then on; closing it closes the channel. An RFCOMM channel
+     * is a stream of bytes; with L2CAP each read or write is one packet. The
+     * handler sets whether it blocks. Otherwise -1.
+     */
+    int fd;
+    TKPStatus status;
+} TKPBluetoothChannel;
+
+/** What the framework supplies to hear of classic Bluetooth. Any member may be null; pointers are borrowed for the call. */
+typedef struct TKPBluetoothClassicHandler {
+    uint32_t size;
+    void *context;
+    /** The controller came, went or changed: `controller` tells how it is now. */
+    void (*controllerChanged)(void *context);
+    /** Something about a device changed, such as its connection, pairing or name. */
+    void (*deviceChanged)(void *context, const TKPBluetoothDevice *device);
+    /** The platform forgot a device. */
+    void (*deviceRemoved)(void *context, const char *device);
+    /** An inquiry had an answer. The same device may be found more than once. */
+    void (*deviceFound)(void *context, const TKPBluetoothDevice *device);
+    /** The inquiry ended other than by `stopInquiry`. */
+    void (*inquiryFinished)(void *context, TKPStatus status);
+    void (*connected)(void *context, uint64_t request, const char *device, TKPStatus status);
+    void (*paired)(void *context, uint64_t request, const char *device, TKPStatus status);
+    /**
+     * A device being paired needs the user. `pairing` is what `replyPairing`
+     * takes. Without this member, or an answer in 30 seconds, it is refused.
+     */
+    void (*pairingRequested)(void *context, uint64_t pairing, const char *device, TKPBluetoothPairingKind kind, uint32_t passkey, const char *pin);
+    /** A request to the user is over without an answer: it was withdrawn, or took too long. */
+    void (*pairingEnded)(void *context, uint64_t pairing);
+    void (*recordsFound)(void *context, uint64_t request, const char *device, const TKPBluetoothServiceRecord *records, size_t count, TKPStatus status);
+    /** `record` is what `unpublishRecord` takes. */
+    void (*recordPublished)(void *context, uint64_t request, uint64_t record, TKPStatus status);
+    /** `number` is the one that is listened on, also when the platform chose it. */
+    void (*listening)(void *context, uint64_t request, TKPBluetoothProtocol protocol, uint16_t number, TKPStatus status);
+    /** Without this member, channels that open are closed. */
+    void (*channelOpened)(void *context, const TKPBluetoothChannel *channel);
+} TKPBluetoothClassicHandler;
+
+/**
+ * Classic Bluetooth. A member is null if the platform can't do it. The
+ * platform tells of changes, and takes requests that finish later, while a
+ * handler is set.
+ */
+typedef struct TKPBluetoothClassicInterface {
+    uint32_t size;
+    void (*setHandler)(const TKPBluetoothClassicHandler *handler);
+
+    /** Calls `visit` once, before returning, with the controller; unavailable without one. */
+    TKPStatus (*controller)(void (*visit)(void *context, const TKPBluetoothController *controller), void *context);
+    TKPStatus (*setPowered)(bool powered);
+    TKPStatus (*setName)(const char *name);
+    TKPStatus (*setDiscoverable)(bool discoverable);
+
+    /** Calls `visit`, before returning, with each device that the platform knows. */
+    TKPStatus (*devices)(void (*visit)(void *context, const TKPBluetoothDevice *device), void *context);
+    /** Looks for devices until `stopInquiry`, or until the platform ends it. */
+    TKPStatus (*startInquiry)(void);
+    void (*stopInquiry)(void);
+
+    TKPStatus (*connect)(uint64_t request, const char *device);
+    /** Ends the connection to a device, with every channel to it. */
+    TKPStatus (*disconnect)(const char *device);
+
+    TKPStatus (*pair)(uint64_t request, const char *device);
+    TKPStatus (*cancelPairing)(const char *device);
+    /** Forgets a pairing. */
+    TKPStatus (*unpair)(const char *device);
+    /** Answers `pairingRequested`. `pin` and `passkey` are read only for the kinds that ask for them. */
+    TKPStatus (*replyPairing)(uint64_t pairing, bool accepted, const char *pin, uint32_t passkey);
+
+    /** Asks a device for its records of a service, or for all that are public if `service` is null. */
+    TKPStatus (*findRecords)(uint64_t request, const char *device, const char *service);
+    TKPStatus (*publishRecord)(uint64_t request, const TKPBluetoothServiceRecord *record);
+    TKPStatus (*unpublishRecord)(uint64_t record);
+
+    /**
+     * Opens a channel by its number. With a number of 0, an RFCOMM channel
+     * is the one that the device's record of `service` names.
+     */
+    TKPStatus (*openChannel)(uint64_t request, const char *device, TKPBluetoothProtocol protocol, uint16_t number, const char *service, bool encryptionRequired);
+    /** Accepts channels that devices open. The platform chooses the number if it is 0. */
+    TKPStatus (*listen)(uint64_t request, TKPBluetoothProtocol protocol, uint16_t number, bool encryptionRequired);
+    TKPStatus (*stopListening)(TKPBluetoothProtocol protocol, uint16_t number);
+} TKPBluetoothClassicInterface;
+
 typedef struct TKPBluetoothInterface {
     uint32_t size;
     uint32_t version;
@@ -275,6 +441,8 @@ typedef struct TKPBluetoothInterface {
     const TKPGATTServerInterface *gattServer;
     /** Optional LE credit-based L2CAP stream operations. */
     const TKPL2CAPInterface *l2cap;
+    /** Optional classic Bluetooth, with a handler of its own. */
+    const TKPBluetoothClassicInterface *classic;
 } TKPBluetoothInterface;
 
 #ifdef __cplusplus

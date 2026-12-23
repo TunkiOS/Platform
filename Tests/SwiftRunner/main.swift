@@ -274,6 +274,138 @@ do {
     check(false, "bluetooth objects work: \(error)")
 }
 
+// Classic Bluetooth over a scripted table, added to the scripted radio.
+nonisolated(unsafe) var classicHandler = TKPBluetoothClassicHandler()
+nonisolated(unsafe) var classicInterface = TKPBluetoothClassicInterface()
+nonisolated(unsafe) var classicReplies: [String] = []
+nonisolated(unsafe) var classicPipe: [Int32] = [-1, -1]
+
+final class ClassicWatcher: BluetoothClassicDelegate {
+    var log: [String] = []
+    var answer = ClassicPairingReply.refuse
+    func classic(_ classic: BluetoothClassic, didFind device: ClassicDevice) {
+        log.append("found \(device.address) \(device.name ?? "-") \(device.rssi ?? 0) \(device.services.map(\.rawValue)) \(device.isPaired)")
+    }
+    func classic(_ classic: BluetoothClassic, didFinishInquiry error: PlatformError?) { log.append("inquiry \(error == nil)") }
+    func classic(_ classic: BluetoothClassic, device: String, asks request: ClassicPairingRequest, pairing: UInt64) {
+        log.append("asks \(request)")
+        try? classic.reply(to: pairing, answer)
+    }
+}
+/// The least a delegate can be.
+final class QuietWatcher: BluetoothClassicDelegate {}
+
+func makeClassic() -> TKPBluetoothClassicInterface {
+    var classic = TKPBluetoothClassicInterface()
+    classic.size = UInt32(MemoryLayout<TKPBluetoothClassicInterface>.size)
+    classic.setHandler = { classicHandler = $0?.pointee ?? TKPBluetoothClassicHandler() }
+    classic.controller = { visit, context in
+        "00:11:22:33:44:55".withCString { address in
+            "Desk".withCString { name in
+                var controller = TKPBluetoothController(size: UInt32(MemoryLayout<TKPBluetoothController>.size), address: address, name: name, deviceClass: 0x1C010C, powered: true, discoverable: false)
+                visit!(context, &controller)
+            }
+        }
+        return .success
+    }
+    classic.startInquiry = {
+        "AA:BB:CC:DD:EE:FF".withCString { address in
+            "1101".withCString { service in
+                var services: UnsafePointer<CChar>? = service
+                withUnsafePointer(to: &services) { services in
+                    var device = TKPBluetoothDevice()
+                    device.size = UInt32(MemoryLayout<TKPBluetoothDevice>.size)
+                    (device.address, device.rssi, device.rssiKnown, device.services, device.serviceCount) = (address, -50, true, services, 1)
+                    classicHandler.deviceFound?(classicHandler.context, &device)
+                }
+            }
+        }
+        classicHandler.inquiryFinished?(classicHandler.context, .success)
+        return .success
+    }
+    classic.pair = { request, device in
+        classicHandler.pairingRequested?(classicHandler.context, 7, device, .confirm, 123456, nil)
+        classicHandler.paired?(classicHandler.context, request, device, classicReplies.last == "7 true - 0" ? .success : .unavailable)
+        return .success
+    }
+    classic.replyPairing = { pairing, accepted, pin, passkey in
+        classicReplies.append("\(pairing) \(accepted) \(pin.map { String(cString: $0) } ?? "-") \(passkey)")
+        return .success
+    }
+    classic.findRecords = { request, device, _ in
+        let bytes: [UInt8] = [0x35, 0x00]
+        bytes.withUnsafeBufferPointer { bytes in
+            var record = TKPBluetoothServiceRecord(bytes: bytes.baseAddress, length: bytes.count)
+            classicHandler.recordsFound?(classicHandler.context, request, device, &record, 1, .success)
+        }
+        return .success
+    }
+    classic.openChannel = { request, device, kind, number, service, _ in
+        var channel = TKPBluetoothChannel()
+        channel.size = UInt32(MemoryLayout<TKPBluetoothChannel>.size)
+        (channel.request, channel.device, channel.protocol, channel.number) = (request, device, kind, service == nil ? number : 3)
+        (channel.incomingMTU, channel.outgoingMTU, channel.fd, channel.status) = (672, 512, classicPipe[0], .success)
+        classicHandler.channelOpened?(classicHandler.context, &channel)
+        return .success
+    }
+    return classic
+}
+
+do {
+    guard let library = dlopen(path, RTLD_NOW | RTLD_LOCAL), let symbol = dlsym(library, "TKPGetInterface") else { fatalError("no library") }
+    let base = unsafeBitCast(symbol, to: TKPGetInterfaceFunction.self)(UInt32(kTKPVersion))!
+    let table = UnsafeMutablePointer<TKPInterface>.allocate(capacity: 1)
+    table.initialize(to: base.pointee)
+    table.pointee.extension = { _, _ in withUnsafePointer(to: &radioInterface) { UnsafeRawPointer($0) } }
+    let withRadio = try CPlatform(table: table, handler: { _ in })
+    check((try? BluetoothClassic(platform: withRadio)) == nil, "a radio with Low Energy only has no classic Bluetooth")
+    classicInterface = makeClassic()
+    radioInterface.classic = withUnsafePointer(to: &classicInterface) { UnsafePointer($0) }
+    radioInterface.size = UInt32(MemoryLayout<TKPBluetoothInterface>.offset(of: \TKPBluetoothInterface.classic)!)
+    check((try? BluetoothClassic(platform: withRadio)) == nil, "a table from before the member isn't read past its end")
+    radioInterface.size = UInt32(MemoryLayout<TKPBluetoothInterface>.size)
+
+    let watcher = ClassicWatcher(), device = "AA:BB:CC:DD:EE:FF"
+    var classic: BluetoothClassic? = try BluetoothClassic(platform: withRadio, delegate: watcher)
+    let controller = classic!.controller
+    check(controller?.address == "00:11:22:33:44:55" && controller?.name == "Desk" && controller?.deviceClass == 0x1C010C && controller?.isPowered == true && controller?.isDiscoverable == false, "the controller is read")
+    check(classic!.devices.isEmpty, "a missing member has no devices")
+    var unsupported = false
+    do { try classic!.setPowered(false) } catch { unsupported = error.status == .unsupported }
+    check(unsupported, "a missing member is unsupported")
+    try classic!.startInquiry()
+    check(watcher.log == ["found AA:BB:CC:DD:EE:FF - -50 [\"1101\"] false", "inquiry true"], "an inquiry reaches the delegate: \(watcher.log)")
+    watcher.log = []
+    var results: [String] = []
+    let paired: BluetoothClassic.Completion<Void> = { if case .success = $0 { results.append("paired") } else { results.append("refused") } }
+    try classic!.pair(device, completion: paired)
+    watcher.answer = .accept
+    try classic!.pair(device, completion: paired)
+    let quiet = QuietWatcher()
+    classic!.delegate = quiet
+    try classic!.pair(device, completion: paired)
+    classic!.delegate = nil
+    try classic!.pair(device, completion: paired)
+    check(watcher.log == ["asks confirm(123456)", "asks confirm(123456)"] && results == ["refused", "paired", "refused", "refused"], "a pairing is refused unless the delegate accepts it: \(results)")
+    var records: [[UInt8]] = []
+    try classic!.findRecords(on: device) { records = (try? $0.get()) ?? [] }
+    check(records == [[0x35, 0x00]], "records come as their bytes")
+    check(pipe(&classicPipe) == 0, "a pipe opens")
+    var opened: ClassicChannel?
+    try classic!.open(service: .bit16(0x1101), on: device) { opened = try? $0.get() }
+    check(opened?.endpoint == .rfcomm(3) && opened?.descriptor == classicPipe[0] && opened?.incomingMTU == 672 && opened?.outgoingMTU == 512, "a channel opens by its service")
+    // One that nobody asked for, with no delegate, is closed.
+    var stray = TKPBluetoothChannel()
+    (stray.protocol, stray.number, stray.fd, stray.status) = (.RFCOMM, 3, classicPipe[0], .success)
+    device.withCString { stray.device = $0; classicHandler.channelOpened?(classicHandler.context, &stray) }
+    check(fcntl(classicPipe[0], F_GETFD) == -1, "a channel nobody takes is closed")
+    _ = close(classicPipe[1])
+    classic = nil
+    check(classicHandler.channelOpened == nil, "the handler goes with the object")
+} catch {
+    check(false, "classic Bluetooth works: \(error)")
+}
+
 // The dock tile, over a desktop table that records what it is given.
 var dockLog: [String] = []
 var dockHandler = TKPDesktopHandler()

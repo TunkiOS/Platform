@@ -251,6 +251,11 @@ let package = Package(
             path: "Tests/FileCatalog"
         ),
         .executableTarget(
+            name: "tkp-bluetooth-tests",
+            dependencies: ["TKPLinuxDBus"],
+            path: "Tests/Bluetooth"
+        ),
+        .executableTarget(
             name: "tkp-swift-tests",
             dependencies: ["TunkiPlatform"],
             path: "Tests/SwiftRunner"
