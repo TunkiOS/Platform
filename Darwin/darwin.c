@@ -64,6 +64,7 @@ static void darwin_shutdown(void) {
 #endif
 #ifdef TKP_DARWIN_BLUETOOTH
     bluetooth_reset();
+    classic_reset();
 #endif
     darwin_permission_stop();
 #ifdef TKP_DARWIN_DESKTOP
@@ -82,7 +83,7 @@ static TKPPermissionStatus darwin_permission_status(TKPPermission permission) {
     if (permission == kTKPPermissionNotifications) return kTKPPermissionStatusUnsupported;
 #ifdef TKP_DARWIN_BLUETOOTH
     if (permission == kTKPPermissionBluetooth)
-        return bluetooth_native || geteuid() == 0 ? kTKPPermissionStatusAllowed : kTKPPermissionStatusDenied;
+        return bluetooth_native || classic_alive || geteuid() == 0 ? kTKPPermissionStatusAllowed : kTKPPermissionStatusDenied;
 #endif
     return base_permissions->status(permission);
 }

@@ -6,7 +6,9 @@ mkdir -p .build/darwin-tests
 cc=${CC:-cc}
 "$cc" -Wall -Wextra -Werror -Iinclude Tests/darwin_wifi_tests.c -o .build/darwin-tests/wifi
 "$cc" -Wall -Wextra -Werror -fblocks -Iinclude Tests/darwin_bluetooth_tests.c -framework CoreFoundation -o .build/darwin-tests/bluetooth
+"$cc" -Wall -Wextra -Werror -fblocks -Iinclude Tests/darwin_bluetooth_classic_tests.c -framework CoreFoundation -o .build/darwin-tests/bluetooth-classic
 .build/darwin-tests/bluetooth
+.build/darwin-tests/bluetooth-classic
 .build/darwin-tests/wifi
 "$cc" -Wall -Wextra -Werror -Iinclude Loader/tkp_loader.c Tests/darwin_tests.c -o .build/darwin-tests/core
 "$cc" -Wall -Wextra -Werror -Iinclude -DEXPECT_WIFI -DEXPECT_BLUETOOTH -DEXPECT_DESKTOP -DEXPECT_SECRETS -DEXPECT_FILES -DEXPECT_MEDIA \
