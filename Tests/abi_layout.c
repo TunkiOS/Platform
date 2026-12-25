@@ -42,6 +42,8 @@ BEGINS_WITH_SIZE(TKPDisplayInfo);
 BEGINS_WITH_SIZE(TKPInterface);
 BEGINS_WITH_SIZE(TKPDisplayInterface);
 BEGINS_WITH_SIZE(TKPMetalInterface);
+BEGINS_WITH_SIZE(TKPMetalCompileOptions);
+_Static_assert(offsetof(TKPMetalInterface, newLibraryWithSource) == offsetof(TKPMetalInterface, openDevice) + sizeof(void (*)(void)), "Metal v1 begins as it was released");
 _Static_assert(sizeof(TKPMetalSize) == 24 && sizeof(TKPMetalRegion) == 48, "Metal coordinates are 64 bits");
 _Static_assert(sizeof(TKPMetalOperations) == 126 * sizeof(void (*)(void)), "Metal v1 operation count");
 BEGINS_WITH_SIZE(TKPMonitorMode);
