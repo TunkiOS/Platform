@@ -5,6 +5,12 @@
 static pthread_once_t metal_once = PTHREAD_ONCE_INIT;
 static TKPMetalOpen metal_primary, metal_fallback;
 
+static void metal_message(char **out, const char *text) {
+    if (!out) return;
+    size_t size = strlen(text) + 1;
+    if ((*out = malloc(size))) memcpy(*out, text, size);
+}
+
 static TKPStatus metal_select(size_t index, TKPMetalDevice *out,
                               TKPMetalOpen primary, TKPMetalOpen fallback) {
     if (!out) return kTKPStatusInvalid;
@@ -33,21 +39,88 @@ static TKPStatus metal_select(size_t index, TKPMetalDevice *out,
     return status;
 }
 
+static bool metal_source_valid(const TKPMetalDevice *device, const char *source, const TKPMetalCompileOptions *options) {
+    return device && device->handle && device->operations && source &&
+           (!options || (options->size >= sizeof *options && (options->macros || !options->macroCount)));
+}
+
 #ifdef __APPLE__
-static TKPMetalOpen metal_provider(const char *path) {
+// Of the native and the AirJITD provider, where they have it.
+static TKPMetalSourceProvider metal_source_primary, metal_source_fallback;
+
+static TKPStatus metal_new_library_with_source(const TKPMetalDevice *device, const char *source, size_t length,
+                                               const TKPMetalCompileOptions *options, TKPMetal_handle *library,
+                                               char **message) {
+    if (library) *library = NULL;
+    if (message) *message = NULL;
+    if (!library || !metal_source_valid(device, source, options)) return kTKPStatusInvalid;
+    TKPMetalSourceProvider provider = device->backend == kTKPMetalNative ? metal_source_primary
+                                    : device->backend == kTKPMetalAirJITD ? metal_source_fallback : NULL;
+    if (!provider) {
+        metal_message(message, "this Metal provider does not compile source");
+        return kTKPStatusUnsupported;
+    }
+    return provider(kTKPMetalVersion, device->handle, source, length, options, library, message);
+}
+
+static TKPMetalOpen metal_provider(const char *path, TKPMetalSourceProvider *source) {
     void *module = dlopen(path, RTLD_NOW | RTLD_LOCAL);
     if (!module) return NULL;
     TKPMetalOpen open_device = (TKPMetalOpen)dlsym(module, "TKPMetalOpenDevice");
     if (!open_device) dlclose(module);
+    else *source = (TKPMetalSourceProvider)dlsym(module, "TKPMetalNewLibraryWithSource");
     return open_device;
 }
 
 static void metal_load(void) {
-    metal_primary = metal_provider("/usr/lib/libTKPMetalNative.dylib");
-    metal_fallback = metal_provider("/usr/lib/libTKPMetalAirJITD.dylib");
+    metal_primary = metal_provider("/usr/lib/libTKPMetalNative.dylib", &metal_source_primary);
+    metal_fallback = metal_provider("/usr/lib/libTKPMetalAirJITD.dylib", &metal_source_fallback);
 }
 #else
 static TKPMetalOperations metal_vulkan;
+
+// libTKPMetalCompiler, which brings the Swift runtime with it, so it is
+// opened only for a program that passes source.
+static pthread_once_t metal_compiler_once = PTHREAD_ONCE_INIT;
+static TKPMetalSourceCompiler metal_compiler;
+
+static void metal_compiler_load(void) {
+    void *module = dlopen("libTKPMetalCompiler.so", RTLD_NOW | RTLD_LOCAL);
+    if (!module) return;
+    void *symbol = dlsym(module, "TKPMetalCompileSource");
+    if (symbol) memcpy(&metal_compiler, &symbol, sizeof symbol);
+    else dlclose(module);
+}
+
+static TKPStatus metal_compile_library(const TKPMetalDevice *device, const char *source, size_t length,
+                                       const TKPMetalCompileOptions *options, TKPMetalSourceCompiler compiler,
+                                       TKPMetal_handle *library, char **message) {
+    if (library) *library = NULL;
+    if (message) *message = NULL;
+    if (!library || !metal_source_valid(device, source, options)) return kTKPStatusInvalid;
+    const TKPMetalOperations *ops = device->operations;
+    if (!compiler || !ops->device_new_library_with_data) {
+        metal_message(message, compiler ? "this device takes no compiled library" : "libTKPMetalCompiler.so is not installed");
+        return kTKPStatusUnsupported;
+    }
+    void *bytes = NULL;
+    size_t size = 0;
+    TKPStatus status = compiler(kTKPMetalVersion, source, length, options, &bytes, &size, message);
+    if (status != kTKPStatusSuccess) return status;
+    char *error = NULL;
+    *library = ops->device_new_library_with_data(device->handle, bytes, size, &error);
+    free(bytes);
+    if (!*library) metal_message(message, error ? error : "the device refused the compiled library");
+    if (error) ops->string_free(error);
+    return *library ? kTKPStatusSuccess : kTKPStatusInvalid;
+}
+
+static TKPStatus metal_new_library_with_source(const TKPMetalDevice *device, const char *source, size_t length,
+                                               const TKPMetalCompileOptions *options, TKPMetal_handle *library,
+                                               char **message) {
+    pthread_once(&metal_compiler_once, metal_compiler_load);
+    return metal_compile_library(device, source, length, options, metal_compiler, library, message);
+}
 
 static TKPStatus metal_vulkan_open(uint32_t version, size_t index, TKPMetalDevice *out) {
     if (version != kTKPMetalVersion) return kTKPStatusUnsupported;
@@ -110,6 +183,8 @@ static TKPStatus metal_open(size_t index, TKPMetalDevice *out) {
     return metal_select(index, out, metal_primary, metal_fallback);
 }
 
+static void metal_free_message(char *message) { free(message); }
+
 static const TKPMetalInterface metal_interface = {
-    sizeof(TKPMetalInterface), kTKPMetalVersion, metal_open
+    sizeof(TKPMetalInterface), kTKPMetalVersion, metal_open, metal_new_library_with_source, metal_free_message
 };
