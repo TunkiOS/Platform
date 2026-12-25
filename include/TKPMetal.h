@@ -481,9 +481,57 @@ typedef struct {
  * lifetime. Only a failed open can trigger fallback. */
 typedef TKPStatus (*TKPMetalOpen)(uint32_t version, size_t index, TKPMetalDevice *device);
 
+/** A macro to define before a source is compiled. A NULL value is empty. */
+typedef struct {
+    const char *name;
+    const char *value;
+} TKPMetalMacro;
+
+/** How to compile a source. Zeroed but for `size`, the defaults: fast math
+ * and no macros. */
+typedef struct {
+    /// sizeof(TKPMetalCompileOptions).
+    uint32_t size;
+    /// Nonzero to keep to IEEE 754, as MTLMathModeSafe does.
+    uint32_t safeMath;
+    const TKPMetalMacro *macros;
+    size_t macroCount;
+    /// A directory, made if need be, in which to keep compiled sources, and
+    /// what makes compiling them quicker; NULL to keep nothing. What is in it
+    /// is trusted, so no other user should be able to write to it.
+    const char *cacheDirectory;
+} TKPMetalCompileOptions;
+
 typedef struct {
     uint32_t size;
     uint32_t version;
     TKPStatus (*openDevice)(size_t index, TKPMetalDevice *device);
+
+    /* Added after the first release: check `size` before reading them. */
+
+    /** A library from Metal Shading Language source, for the operations of
+     * `device`, which release it. It compiles on the calling thread, which
+     * can take seconds. `options` may be NULL. kTKPStatusUnsupported means
+     * that nothing here compiles source, kTKPStatusUnavailable that what
+     * does could not run, and kTKPStatusInvalid that this source did not
+     * compile. Each may write a message, which freeMessage frees, through
+     * `message`, which may be NULL. */
+    TKPStatus (*newLibraryWithSource)(const TKPMetalDevice *device, const char *source, size_t length,
+                                      const TKPMetalCompileOptions *options, TKPMetal_handle *library,
+                                      char **message);
+    void (*freeMessage)(char *);
 } TKPMetalInterface;
+
+/** Darwin providers may export TKPMetalNewLibraryWithSource, for the handles
+ * their TKPMetalOpenDevice returns. The message is from malloc. */
+typedef TKPStatus (*TKPMetalSourceProvider)(uint32_t version, TKPMetal_handle device, const char *source,
+                                            size_t length, const TKPMetalCompileOptions *options,
+                                            TKPMetal_handle *library, char **message);
+
+/** Elsewhere libTKPMetalCompiler exports TKPMetalCompileSource, which makes
+ * the bytes device_new_library_with_data takes. They and the message are
+ * from malloc. */
+typedef TKPStatus (*TKPMetalSourceCompiler)(uint32_t version, const char *source, size_t length,
+                                            const TKPMetalCompileOptions *options, void **library,
+                                            size_t *libraryLength, char **message);
 #endif
