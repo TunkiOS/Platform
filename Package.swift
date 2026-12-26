@@ -12,6 +12,8 @@ import PackageDescription
 //   TunkiPlatformDarwin the Darwin platform library (enable the Darwin trait)
 //   TunkiPlatformPOSIX  the POSIX platform library, built as a dynamic library
 //                       (libTunkiPlatformPOSIX.so, .dylib) for a loader to open
+//   TKPMetalCompiler    Metal source to a library, which the Metal extension
+//                       opens when a program passes it source
 //
 // `swift run tkp-swift-tests <path to the dynamic library>` runs the Swift
 // tests against it; Scripts/test-platform.sh also runs the C ones.
@@ -31,6 +33,7 @@ let package = Package(
         .library(name: "TunkiPlatformAndroid", type: .dynamic, targets: ["TunkiPlatformAndroid"]),
         .library(name: "TunkiPlatformChromeOS", type: .dynamic, targets: ["TunkiPlatformChromeOS"]),
         .library(name: "TunkiPlatformDarwin", type: .dynamic, targets: ["TunkiPlatformDarwin"]),
+        .library(name: "TKPMetalCompiler", type: .dynamic, targets: ["TKPMetalCompiler"]),
     ],
     traits: [
         .trait(name: "Linux", description: "Linux desktop backend", enabledTraits: ["LinuxCore", "SDL", "DBus", "MediaLibrary"]),
@@ -75,7 +78,7 @@ let package = Package(
         .target(
             name: "CTKP",
             path: ".",
-            exclude: ["Android", "Backend", "Darwin", "Linux", "ChromeOS", "Posix", "Swift", "Tests", "Scripts", "cmake", "CMakeLists.txt", "Dockerfile", ".dockerignore", "README.md", "LICENSE", ".github"],
+            exclude: ["Android", "Backend", "Darwin", "Linux", "ChromeOS", "Metal", "Posix", "Swift", "Tests", "Scripts", "cmake", "CMakeLists.txt", "Dockerfile", ".dockerignore", "README.md", "LICENSE", ".github"],
             sources: ["Loader"],
             publicHeadersPath: "include"
         ),
@@ -89,6 +92,12 @@ let package = Package(
             path: "Posix",
             publicHeadersPath: ".",
             cSettings: [.headerSearchPath("../include"), .unsafeFlags(["-fvisibility=hidden"])]
+        ),
+        .target(
+            name: "TKPMetalCompiler",
+            dependencies: ["CTKP"],
+            path: "Metal/Compiler",
+            linkerSettings: [.unsafeFlags(["-Xlinker", "-z", "-Xlinker", "nodelete"], .when(platforms: [.linux]))]
         ),
         .systemLibrary(
             name: "CTKPSDL3",

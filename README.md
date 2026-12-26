@@ -56,7 +56,7 @@ each its own table and header, and null when it has none:
 | Name | Header | For |
 |---|---|---|
 | `org.tunki.display` | `TKPDisplay.h` | Frame timing (a display link) and showing a frame; what the compositor under QuartzCore needs |
-| `org.tunki.metal` | `TKPMetal.h` | Device selection, resource and pipeline creation, command encoding, submission and completion |
+| `org.tunki.metal` | `TKPMetal.h` | Device selection, libraries from source, resource and pipeline creation, command encoding, submission and completion |
 | `org.tunki.monitors` | `TKPMonitors.h` | Stable monitor identities, immutable topology snapshots, modes, and supported global configuration |
 | `org.tunki.scenes` | `TKPScenes.h` | Application scene lifecycle, interactive and presentation roles, and window membership |
 | `org.tunki.bluetooth` | `TKPBluetooth.h` | Scanning, connecting and GATT as a central, and advertising; what Core Bluetooth is built on. Its optional `gattClient`, `gattServer` and `l2cap` tables add attribute instances and LE channels. Its optional `classic` table is classic Bluetooth: the controller, devices, inquiry, pairing, service records, and RFCOMM and L2CAP channels; what IOBluetooth is built on |
@@ -696,9 +696,34 @@ discarding it. Free provider error messages with `string_free`, finish
 pending callbacks and release child resources before releasing the device.
 Keep the PAL loaded throughout.
 
+`newLibraryWithSource`, which the interface has where its `size` covers it,
+makes a library from Metal Shading Language source, for the operations of the
+device it is given. It compiles on the calling thread. `TKPMetalCompileOptions`
+has macros, safe math, and a directory in which to keep compiled sources;
+without one, every call compiles again. Free its message with `freeMessage`,
+not `string_free`.
+
+On Darwin a provider library may export `TKPMetalNewLibraryWithSource` for its
+own devices, and source is unsupported for those of a provider without it.
+Elsewhere the PAL opens `libTKPMetalCompiler.so` the first time a program passes
+source, and source is unsupported without that library. Build it with
+`swift build --product TKPMetalCompiler` or `-DTKP_BUILD_METAL_COMPILER=ON`. It
+turns the source into C++ over its own version of Metal's standard library, and
+runs a stock clang (17 or later: `TKP_METAL_CLANG`, else the first on `PATH`) as
+a separate program, so no LLVM is linked in. Without a clang the status is
+`kTKPStatusUnavailable`. Its source is in `Metal/Compiler`, adapted from
+Perry's; `Scripts/test-metal-compiler.sh` tests it.
+
+It takes vertex, fragment and kernel functions with buffers, textures, samplers,
+argument buffers, threadgroup memory and atomics. A source with function
+constants, arrays of textures as arguments, imageblocks, mesh functions,
+tessellation, ray tracing, visible functions, indirect command buffers or
+tensors is refused with `kTKPStatusInvalid` and a message that names it. With
+`TKP_METAL_KEEP` set, the files of each step stay in `TMPDIR`.
+
 Run `ctest -R tkp_metal_tests` in a configured CMake test build for the
 selection and failure tests. Run `./tkp_metal_tests live` with a provider
-installed for the 4096-byte blit check. The [driver build and hardware
+installed for the 4096-byte blit check and, off Darwin, a kernel compiled from source. The [driver build and hardware
 checks](https://github.com/TunkiOS/drivers) cover the Temple pipelines.
 
 ## Monitors, scenes and windows
